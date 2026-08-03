@@ -1,6 +1,7 @@
 #include "nbody.h"
 #include "../data/planetary_data.h"
 #include <iostream>
+#include <algorithm> // for std::clamp, std::min
 
 NBodySimulator::NBodySimulator() : timeScale(1.0) {
     PlanetaryData::initialize();
@@ -74,8 +75,14 @@ void NBodySimulator::addPlanet(std::unique_ptr<Planet> planet) {
 }
 
 void NBodySimulator::update(double dt) {
+    // Security: Enforce time step limits to prevent DoS
+    dt = std::clamp(dt, MIN_TIME_STEP, MAX_TIME_STEP);
+    
     // Scale the time step
     dt *= timeScale;
+    
+    // Security: Enforce maximum time step after scaling
+    dt = std::min(dt, MAX_TIME_STEP);
     
     // Leapfrog Integration (symplectic, better for orbital mechanics)
     // Step 1: Update velocities by half step using current accelerations
@@ -137,6 +144,16 @@ Planet* NBodySimulator::getSun() {
 }
 
 void NBodySimulator::setTimeScale(double scale) {
+    // Security: Validate input to prevent extreme values
+    const double MIN_SCALE = 0.01;  // 1/100x speed
+    const double MAX_SCALE = 100.0; // 100x speed
+    
+    if (scale < MIN_SCALE || scale > MAX_SCALE) {
+        throw std::invalid_argument("Time scale out of range [" + 
+                                  std::to_string(MIN_SCALE) + ", " + 
+                                  std::to_string(MAX_SCALE) + "]");
+    }
+    
     timeScale = scale;
 }
 

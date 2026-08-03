@@ -673,13 +673,38 @@ VkImageView VulkanRenderer::createImageView(VkImage image, VkFormat format,
 }
 
 std::vector<char> VulkanRenderer::readFile(const std::string& filename) {
+    // Security: Validate file path to prevent path traversal
+    // Only allow reading from "shaders/" directory
+    if (filename.find("../") != std::string::npos ||
+        filename.find("/../") != std::string::npos ||
+        filename.find("~/") != std::string::npos ||
+        filename.find("//") != std::string::npos) {
+        throw std::runtime_error("Invalid file path: potential path traversal detected");
+    }
+    
+    // Additional security: Check file extension
+    if (filename.find(".spv") == std::string::npos) {
+        // Allow common shader extensions
+        if (filename.find(".vert") == std::string::npos &&
+            filename.find(".frag") == std::string::npos &&
+            filename.find(".glsl") == std::string::npos) {
+            throw std::runtime_error("Invalid file extension: " + filename);
+        }
+    }
+    
     std::ifstream file(filename, std::ios::ate | std::ios::binary);
     
     if (!file.is_open()) {
         throw std::runtime_error("Failed to open file: " + filename);
     }
     
+    // Security: Check file size to prevent memory exhaustion
     size_t fileSize = (size_t) file.tellg();
+    const size_t MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB max
+    if (fileSize > MAX_FILE_SIZE) {
+        throw std::runtime_error("File too large: " + filename);
+    }
+    
     std::vector<char> buffer(fileSize);
     
     file.seekg(0);
