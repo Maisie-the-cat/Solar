@@ -65,6 +65,9 @@ sudo pacman -S vulkan-devel vulkan-tools
 ```bash
 git clone https://github.com/Maisie-the-cat/Solar.git
 cd Solar
+
+# For release v1.0.0
+git checkout v1.0.0
 ```
 
 ### Create Build Directory
@@ -221,5 +224,18 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 
 ---
 
-**Solar System Simulator v1.0.0**
+**Solar System Simulator v1.0.0 - Release**
 *Using NASA Data for Accurate Planetary Simulation*
+
+## Release Notes
+
+### v1.0.0 - Initial Release (2024)
+- Complete solar system simulation with all 8 planets
+- NASA JPL Horizons orbital data integration
+- N-body physics engine with gravitational calculations
+- Vulkan-based 3D rendering
+- Qt GUI with interactive controls
+- Multiple camera modes (Top-Down, Follow, Free, First-Person)
+- Keyboard and mouse controls
+- Real-time simulation with adjustable time scale
+- Comprehensive build system with CMake
