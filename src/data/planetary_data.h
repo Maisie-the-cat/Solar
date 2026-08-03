@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../utils/vector3d.h"
+#include "../utils/constants.h"
 #include <string>
 #include <vector>
 #include <map>
@@ -43,7 +44,8 @@ struct PlanetData {
 
 class PlanetaryData {
 public:
-    // NASA planetary data constants (from JPL Horizons and fact sheets)
+    // Use constants from Constants namespace
+    // These are kept for backward compatibility
     static const double AU;                    // Astronomical Unit in meters
     static const double G;                     // Gravitational constant m³ kg⁻¹ s⁻²
     static const double SOLAR_MASS;            // Solar mass in kg

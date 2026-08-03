@@ -6,6 +6,17 @@
 #include <limits>
 #include <cstring>
 
+// Vulkan error checking macro
+#define VK_CHECK(result, message) \
+    do { \
+        VkResult err = (result); \
+        if (err != VK_SUCCESS) { \
+            std::cerr << "Vulkan error: " << err << " - " << message \
+                      << " at " << __FILE__ << ":" << __LINE__ << std::endl; \
+            throw std::runtime_error("Vulkan operation failed: " + std::string(message)); \
+        } \
+    } while (0)
+
 VulkanRenderer::VulkanRenderer(uint32_t width, uint32_t height)
     : width(width), height(height), currentFrame(0), enableValidationLayers(true) {
     instance = VK_NULL_HANDLE;
@@ -141,9 +152,7 @@ void VulkanRenderer::createInstance() {
     createInfo.enabledExtensionCount = static_cast<uint32_t>(requiredExtensions.size());
     createInfo.ppEnabledExtensionNames = requiredExtensions.data();
     
-    if (vkCreateInstance(&createInfo, nullptr, &instance) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create Vulkan instance!");
-    }
+    VK_CHECK(vkCreateInstance(&createInfo, nullptr, &instance), "CreateInstance");
 }
 
 void VulkanRenderer::createSurface() {
@@ -242,9 +251,7 @@ void VulkanRenderer::createLogicalDevice() {
         createInfo.enabledLayerCount = 0;
     }
     
-    if (vkCreateDevice(physicalDevice, &createInfo, nullptr, &device) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create logical device!");
-    }
+    VK_CHECK(vkCreateDevice(physicalDevice, &createInfo, nullptr, &device), "CreateDevice");
     
     vkGetDeviceQueue(device, graphicsFamily, 0, &queue);
 }
@@ -320,9 +327,7 @@ void VulkanRenderer::createRenderPass() {
     renderPassInfo.dependencyCount = 1;
     renderPassInfo.pDependencies = &dependency;
     
-    if (vkCreateRenderPass(device, &renderPassInfo, nullptr, &renderPass) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create render pass!");
-    }
+    VK_CHECK(vkCreateRenderPass(device, &renderPassInfo, nullptr, &renderPass), "CreateRenderPass");
 }
 
 void VulkanRenderer::createDescriptorSetLayout() {
@@ -338,9 +343,7 @@ void VulkanRenderer::createDescriptorSetLayout() {
     layoutInfo.bindingCount = 1;
     layoutInfo.pBindings = &uboLayoutBinding;
     
-    if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &descriptorSetLayout) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create descriptor set layout!");
-    }
+    VK_CHECK(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &descriptorSetLayout), "CreateDescriptorSetLayout");
 }
 
 void VulkanRenderer::createGraphicsPipeline() {
@@ -432,9 +435,7 @@ void VulkanRenderer::createGraphicsPipeline() {
     pipelineLayoutInfo.setLayoutCount = 1;
     pipelineLayoutInfo.pSetLayouts = &descriptorSetLayout;
     
-    if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create pipeline layout!");
-    }
+    VK_CHECK(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipelineLayout), "CreatePipelineLayout");
     
     VkGraphicsPipelineCreateInfo pipelineInfo{};
     pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -452,9 +453,7 @@ void VulkanRenderer::createGraphicsPipeline() {
     pipelineInfo.subpass = 0;
     pipelineInfo.basePipelineHandle = VK_NULL_HANDLE;
     
-    if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &graphicsPipeline) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create graphics pipeline!");
-    }
+    VK_CHECK(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &graphicsPipeline), "CreateGraphicsPipelines");
 }
 
 void VulkanRenderer::createFramebuffers() {

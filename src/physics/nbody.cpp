@@ -77,12 +77,22 @@ void NBodySimulator::update(double dt) {
     // Scale the time step
     dt *= timeScale;
     
-    // Calculate gravitational forces
-    calculateGravitationalForces();
-    
-    // Update all planets
+    // Leapfrog Integration (symplectic, better for orbital mechanics)
+    // Step 1: Update velocities by half step using current accelerations
     for (auto& planet : planets) {
-        planet->update(dt);
+        planet->updateVelocity(dt / 2.0);
+    }
+    
+    // Step 2: Update positions by full step using new velocities
+    calculateGravitationalForces();
+    for (auto& planet : planets) {
+        planet->updatePosition(dt);
+    }
+    
+    // Step 3: Update velocities by half step using new accelerations
+    calculateGravitationalForces();
+    for (auto& planet : planets) {
+        planet->updateVelocity(dt / 2.0);
     }
 }
 

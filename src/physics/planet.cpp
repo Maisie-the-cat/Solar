@@ -10,12 +10,14 @@ Planet::Planet(const std::string& name, const Vector3D& position,
     acceleration = Vector3D::zero();
 }
 
-void Planet::update(double dt) {
-    // Update velocity using current acceleration (v = v + a*dt)
-    velocity += acceleration * dt;
-    
+void Planet::updatePosition(double dt) {
     // Update position using current velocity (x = x + v*dt)
     position += velocity * dt;
+}
+
+void Planet::updateVelocity(double dt) {
+    // Update velocity using current acceleration (v = v + a*dt)
+    velocity += acceleration * dt;
 }
 
 void Planet::resetAcceleration() {
@@ -32,16 +34,21 @@ Vector3D Planet::gravitationalAcceleration(const Planet& other) const {
     Vector3D direction = other.position - position;
     double distanceSquared = direction.magnitudeSquared();
     
-    // Avoid division by zero and extreme forces at very close distances
-    if (distanceSquared < 1e6) { // ~1km minimum distance
-        distanceSquared = 1e6;
-    }
+    // Softening parameter to prevent numerical instability at close distances
+    // This implements a Plummer potential: 1/(r² + ε²) where ε = 1km
+    const double epsilon = 1e6; // 1km softening parameter
+    const double epsilonSquared = epsilon * epsilon;
     
-    double distance = sqrt(distanceSquared);
-    double accelerationMagnitude = PlanetaryData::G * other.mass / distanceSquared;
+    // Use softened distance to avoid singularities
+    double denominator = distanceSquared + epsilonSquared;
+    double distance = sqrt(denominator);
+    
+    // Calculate acceleration magnitude with softened potential
+    // a = G * m2 / (r² + ε²)^(3/2) * r
+    double accelerationMagnitude = PlanetaryData::G * other.mass / (denominator * distance);
     
     // Direction from this planet to other planet
-    Vector3D accelerationVector = direction.normalized() * accelerationMagnitude;
+    Vector3D accelerationVector = direction * (accelerationMagnitude / distance);
     
     return accelerationVector;
 }
