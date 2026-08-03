@@ -218,7 +218,10 @@ Matrix4x4 Matrix4x4::inverse() const {
         for (int j = 0; j < 3; ++j) {
             result(i, j) = adj(i, j);
         }
-        result(i, 3) = newTrans[i];
+        // Access Vector3D components directly
+        if (i == 0) result(i, 3) = newTrans.x;
+        else if (i == 1) result(i, 3) = newTrans.y;
+        else if (i == 2) result(i, 3) = newTrans.z;
     }
     result(3, 3) = 1.0;
     
