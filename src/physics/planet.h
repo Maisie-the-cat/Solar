@@ -20,8 +20,11 @@ public:
            const Vector3D& velocity, double mass, double radius,
            const Vector3D& color, bool hasRings = false);
     
-    // Update position and velocity using current acceleration
-    void update(double dt);
+    // Update position using current velocity (for Leapfrog integration)
+    void updatePosition(double dt);
+    
+    // Update velocity using current acceleration (for Leapfrog integration)
+    void updateVelocity(double dt);
     
     // Reset acceleration
     void resetAcceleration();
