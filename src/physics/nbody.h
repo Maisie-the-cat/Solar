@@ -6,6 +6,13 @@
 
 class NBodySimulator {
 public:
+    // Maximum number of bodies for DoS prevention
+    static constexpr size_t MAX_BODIES = 1000;
+    
+    // Maximum time step to prevent simulation instability
+    static constexpr double MAX_TIME_STEP = 86400.0; // 1 day
+    static constexpr double MIN_TIME_STEP = 1.0;    // 1 second
+    
     // Constructor
     NBodySimulator();
     
