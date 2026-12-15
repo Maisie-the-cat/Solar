@@ -379,11 +379,18 @@ VulkanRenderer::Buffer VulkanRenderer::uploadGeometry(
         throw std::runtime_error("geometry upload buffer is not mapped");
     }
     std::memcpy(staging.mapped, data, static_cast<std::size_t>(size));
-    Buffer deviceBuffer = createBuffer(
-        size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    Buffer deviceBuffer;
+    try {
+        deviceBuffer = createBuffer(
+            size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    } catch (...) {
+        destroyBuffer(staging);
+        throw;
+    }
 
     VkCommandPool pool = VK_NULL_HANDLE;
+    try {
     VkCommandPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     poolInfo.queueFamilyIndex = graphicsFamily_;
@@ -413,6 +420,14 @@ VulkanRenderer::Buffer VulkanRenderer::uploadGeometry(
     check(vkQueueSubmit(graphicsQueue_, 1, &submit, VK_NULL_HANDLE),
           "vkQueueSubmit (upload)");
     check(vkQueueWaitIdle(graphicsQueue_), "vkQueueWaitIdle (upload)");
+    } catch (...) {
+        if (pool != VK_NULL_HANDLE) {
+            vkDestroyCommandPool(device_, pool, nullptr);
+        }
+        destroyBuffer(staging);
+        destroyBuffer(deviceBuffer);
+        throw;
+    }
     vkDestroyCommandPool(device_, pool, nullptr);
     destroyBuffer(staging);
     return deviceBuffer;
@@ -1622,6 +1637,11 @@ void oneTimeSubmit(VkDevice device, VkQueue queue,
     poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     check(vkCreateCommandPool(device, &poolInfo, nullptr, &pool),
           "vkCreateCommandPool (one-time)");
+    struct PoolGuard {
+        VkDevice device;
+        VkCommandPool pool;
+        ~PoolGuard() { vkDestroyCommandPool(device, pool, nullptr); }
+    } poolGuard{device, pool};
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkCommandBufferAllocateInfo alloc{};
     alloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -1643,7 +1663,6 @@ void oneTimeSubmit(VkDevice device, VkQueue queue,
     check(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE),
           "vkQueueSubmit (one-time)");
     check(vkQueueWaitIdle(queue), "vkQueueWaitIdle (one-time)");
-    vkDestroyCommandPool(device, pool, nullptr);
 }
 }  // namespace
 
