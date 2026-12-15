@@ -81,6 +81,17 @@ bool parseDouble(const char* text, double& out) {
     return end != text && *end == '\0' && std::isfinite(out);
 }
 
+bool parseInt(const char* text, int& out) {
+    char* end = nullptr;
+    const long value = std::strtol(text, &end, 10);
+    if (end == text || *end != '\0' || value < -1000000L ||
+        value > 1000000L) {
+        return false;
+    }
+    out = static_cast<int>(value);
+    return true;
+}
+
 bool parseArgs(int argc, char** argv, CliOptions& opts) {
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -144,13 +155,13 @@ bool parseArgs(int argc, char** argv, CliOptions& opts) {
             opts.allBodies = true;
         } else if (arg == "--msaa") {
             const char* v = needValue("--msaa");
-            double n = 0;
-            if (!v || !parseDouble(v, n) ||
+            int n = 0;
+            if (!v || !parseInt(v, n) ||
                 !(n == 1 || n == 2 || n == 4 || n == 8)) {
                 std::cerr << "--msaa must be 1, 2, 4 or 8\n";
                 return false;
             }
-            opts.msaaSamples = static_cast<int>(n);
+            opts.msaaSamples = n;
         } else if (arg == "--record-video") {
             const char* v = needValue("--record-video");
             if (!v) return false;
@@ -158,24 +169,19 @@ bool parseArgs(int argc, char** argv, CliOptions& opts) {
             if (opts.recordFrames == 0) opts.recordFrames = 90;
         } else if (arg == "--record-frames") {
             const char* v = needValue("--record-frames");
-            double n = 0;
-            if (!v || !parseDouble(v, n) || n < 1 || n > 1000000) {
-                return false;
-            }
-            opts.recordFrames = static_cast<int>(n);
+            int n = 0;
+            if (!v || !parseInt(v, n) || n < 1) return false;
+            opts.recordFrames = n;
         } else if (arg == "--record-fps") {
             const char* v = needValue("--record-fps");
-            double n = 0;
-            if (!v || !parseDouble(v, n) || n < 1 || n > 240) return false;
-            opts.recordFps = static_cast<int>(n);
+            int n = 0;
+            if (!v || !parseInt(v, n) || n < 1 || n > 240) return false;
+            opts.recordFps = n;
         } else if (arg == "--capture-frames") {
             const char* v = needValue("--capture-frames");
-            double frames = 0;
-            if (!v || !parseDouble(v, frames) || frames < 1 ||
-                frames > 1000000) {
-                return false;
-            }
-            opts.captureAfterFrames = static_cast<int>(frames);
+            int frames = 0;
+            if (!v || !parseInt(v, frames) || frames < 1) return false;
+            opts.captureAfterFrames = frames;
         } else {
             std::cerr << "unknown option: " << arg << '\n';
             return false;
