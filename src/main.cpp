@@ -154,7 +154,9 @@ bool parseArgs(int argc, char** argv, CliOptions& opts) {
         } else if (arg == "--record-frames") {
             const char* v = needValue("--record-frames");
             double n = 0;
-            if (!v || !parseDouble(v, n) || n < 1) return false;
+            if (!v || !parseDouble(v, n) || n < 1 || n > 1000000) {
+                return false;
+            }
             opts.recordFrames = static_cast<int>(n);
         } else if (arg == "--record-fps") {
             const char* v = needValue("--record-fps");

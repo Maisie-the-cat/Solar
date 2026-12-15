@@ -48,8 +48,8 @@ void aimCameraSunward(Camera& camera, const Planet& body,
         Camera::toSceneAu(sun.position - body.position);
     const double len = dir.magnitude();
     if (len <= 0.0) return;
-    const double pitch =
-        std::clamp(std::asin(dir.y / len), -0.9, 0.9);
+    const double pitch = std::clamp(
+        std::asin(std::clamp(dir.y / len, -1.0, 1.0)), -0.9, 0.9);
     const double yaw = std::atan2(dir.x, dir.z) + 0.5;
     camera.setYawPitch(yaw, pitch);
 }
@@ -249,17 +249,13 @@ void MainWindow::buildScene(std::vector<RenderBody>& bodies,
         const double camDist = (rb.scenePosAu - camPos).magnitude();
         const double trueRadiusAu = b.radiusKm * 1000.0 / Constants::AU;
         const double base = visualRadiusAu(b.radiusKm, b.emissive);
-        if (b.emissive) {
-            rb.visualRadiusAu =
-                std::clamp(camDist * 0.03, 0.02, base);
-        } else if (b.isMoon) {
-            rb.visualRadiusAu = std::clamp(camDist * 0.006,
-                                           trueRadiusAu * 2.0,
-                                           std::min(base, 0.015));
-        } else {
-            rb.visualRadiusAu =
-                std::clamp(camDist * 0.02, trueRadiusAu * 2.0, base);
-        }
+        const double cap = b.isMoon ? std::min(base, 0.015) : base;
+        const double floorAu =
+            b.emissive ? std::min(0.02, cap)
+                       : std::min(trueRadiusAu * 2.0, cap);
+        const double scaled =
+            camDist * (b.emissive ? 0.03 : b.isMoon ? 0.006 : 0.02);
+        rb.visualRadiusAu = std::clamp(scaled, floorAu, cap);
         rb.color = b.color;
         rb.emissive = b.emissive;
         rb.hasRings = b.hasRings;
@@ -310,14 +306,14 @@ void MainWindow::updateLabels(bool force) {
         const double distAu =
             (b.position - sun.position).magnitude() / Constants::AU;
         const double speedKmS = b.velocity.magnitude() / 1000.0;
+        const std::string moonSuffix =
+            b.isMoon ? " (moon of " + b.parentName + ")" : "";
         std::snprintf(buffer, sizeof(buffer),
                       "%s%s\nDistance from Sun: %.4f AU\n"
                       "Orbital speed: %.2f km/s\n"
                       "Mass: %.4e kg\nMean radius: %.0f km\n"
                       "Orbital period: %.4g days",
-                      b.name.c_str(),
-                      b.isMoon ? (" (moon of " + b.parentName + ")").c_str()
-                               : "",
+                      b.name.c_str(), moonSuffix.c_str(),
                       distAu, speedKmS, b.mass, b.radiusKm,
                       b.orbitalPeriodDays);
         panel_->setBodyInfoText(buffer);
@@ -641,7 +637,11 @@ void MainWindow::onZoomReset() {
 
 bool MainWindow::saveCaptureFrame(const CaptureFrame& frame,
                                   const std::string& path) {
-    if (frame.width == 0 || frame.rgba.empty()) return false;
+    if (frame.width == 0 || frame.height == 0 ||
+        frame.rgba.size() <
+            static_cast<std::size_t>(frame.width) * frame.height * 4) {
+        return false;
+    }
     QImage image(frame.rgba.data(), static_cast<int>(frame.width),
                  static_cast<int>(frame.height),
                  static_cast<int>(frame.width) * 4,
@@ -677,7 +677,13 @@ void MainWindow::startRecording(const std::string& outputPath) {
     recordOutputPath_ = outputPath;
     recordFramesDir_ = outputPath + "_frames";
     QDir dir(QString::fromStdString(recordFramesDir_));
-    if (!dir.exists()) dir.mkpath(".");
+    if (!dir.exists() && !dir.mkpath(".")) {
+        statusBar()->showMessage(
+            tr("Could not create recording folder %1")
+                .arg(QString::fromStdString(recordFramesDir_)),
+            8000);
+        return;
+    }
     recordFrameCount_ = 0;
     recording_ = true;
     if (recordAction_ != nullptr) {
@@ -707,6 +713,7 @@ bool MainWindow::finishRecording() {
                        "-movflags", "+faststart",
                        QString::fromStdString(recordOutputPath_)});
         encoded = process.waitForFinished(120000) &&
+                  process.exitStatus() == QProcess::NormalExit &&
                   process.exitCode() == 0;
     }
     if (encoded) {
