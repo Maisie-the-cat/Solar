@@ -119,7 +119,10 @@ std::vector<const MoonData*> MoonDataSet::forParent(
 StateVector MoonDataSet::relativeStateAt(const MoonData& moon,
                                          double parentMassKg,
                                          double julianDate) {
-    if (!std::isfinite(julianDate) || !(parentMassKg > 0.0)) {
+    if (!std::isfinite(julianDate) || !(parentMassKg > 0.0) ||
+        !(moon.periodDays > 0.0) || !(moon.semiMajorAxisKm > 0.0) ||
+        !(moon.massKg >= 0.0) || !(moon.eccentricity >= 0.0) ||
+        !(moon.eccentricity < 1.0)) {
         throw std::invalid_argument("relativeStateAt: bad input");
     }
     const double meanAnomalyDeg =

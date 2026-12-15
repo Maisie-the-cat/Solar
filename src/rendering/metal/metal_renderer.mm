@@ -668,7 +668,9 @@ bool MetalRenderer::drawFrame(const Camera& camera,
         uniforms.lightPos[1] = static_cast<float>(lightPosAu.y);
         uniforms.lightPos[2] = static_cast<float>(lightPosAu.z);
         uniforms.lightPos[3] = 1.0f;
-        std::memcpy([slot.uniforms contents], &uniforms, sizeof(uniforms));
+        void* uniformDst = [slot.uniforms contents];
+        require(uniformDst != nullptr, "uniform buffer contents");
+        std::memcpy(uniformDst, &uniforms, sizeof(uniforms));
     }
 
     auto fillInstances = [&](const std::vector<Instance>& instances,
@@ -677,7 +679,9 @@ bool MetalRenderer::drawFrame(const Camera& camera,
         ensureCapacity(impl.device, buffer, capacity, instances.size(),
                        sizeof(Instance), what);
         if (!instances.empty()) {
-            std::memcpy([buffer contents], instances.data(),
+            void* dst = [buffer contents];
+            require(dst != nullptr, what);
+            std::memcpy(dst, instances.data(),
                         instances.size() * sizeof(Instance));
         }
     };
@@ -735,6 +739,7 @@ bool MetalRenderer::drawFrame(const Camera& camera,
                        "trail vertex buffer");
         auto* dst =
             static_cast<TrailVertex*>([slot.trailVertices contents]);
+        require(dst != nullptr, "trail vertex buffer contents");
         std::uint32_t offset = 0;
         for (const RenderTrail& trail : trails) {
             const std::size_t n = trail.pointsAu.size();

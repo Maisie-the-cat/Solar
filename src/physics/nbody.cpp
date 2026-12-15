@@ -31,7 +31,9 @@ void NBodySimulator::initializeSolarSystem(double epochJulianDate,
             body.position = state.position;
             body.velocity = state.velocity;
             body.orbitalPeriodDays =
-                360.0 / (data.orbital.meanLongitudeRate / 36525.0);
+                data.orbital.meanLongitudeRate != 0.0
+                    ? 360.0 / (data.orbital.meanLongitudeRate / 36525.0)
+                    : 0.0;
             body.semiMajorAxisKm =
                 data.orbital.semiMajorAxisAu * Constants::AU / 1000.0;
         }

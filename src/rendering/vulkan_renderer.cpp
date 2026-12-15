@@ -1570,6 +1570,9 @@ void VulkanRenderer::readCapturePixels(CaptureFrame& capture) {
     capture.height = extent_.height;
     capture.rgba.resize(static_cast<std::size_t>(extent_.width) *
                         extent_.height * 4);
+    if (captureBuffer_.mapped == nullptr) {
+        throw std::runtime_error("capture buffer is not mapped");
+    }
     const auto* pixels =
         static_cast<const std::uint8_t*>(captureBuffer_.mapped);
     const bool bgra = (swapchainFormat_ == VK_FORMAT_B8G8R8A8_SRGB ||
