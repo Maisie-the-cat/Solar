@@ -1,56 +1,31 @@
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 #include "planet.h"
-#include "../data/planetary_data.h"
+
+#include "../utils/constants.h"
+
 #include <cmath>
+#include <utility>
 
-Planet::Planet(const std::string& name, const Vector3D& position,
-               const Vector3D& velocity, double mass, double radius,
-               const Vector3D& color, bool hasRings)
-    : name(name), position(position), velocity(velocity), 
-      mass(mass), radius(radius), color(color), hasRings(hasRings) {
-    acceleration = Vector3D::zero();
-}
-
-void Planet::updatePosition(double dt) {
-    // Update position using current velocity (x = x + v*dt)
-    position += velocity * dt;
-}
-
-void Planet::updateVelocity(double dt) {
-    // Update velocity using current acceleration (v = v + a*dt)
-    velocity += acceleration * dt;
-}
-
-void Planet::resetAcceleration() {
-    acceleration = Vector3D::zero();
-}
-
-void Planet::addAcceleration(const Vector3D& accel) {
-    acceleration += accel;
-}
+Planet::Planet(std::string name_, Vector3D position_, Vector3D velocity_,
+               double mass_, double radiusKm_, Vector3D color_,
+               bool hasRings_, bool emissive_)
+    : name(std::move(name_)),
+      position(position_),
+      velocity(velocity_),
+      mass(mass_),
+      radiusKm(radiusKm_),
+      color(color_),
+      hasRings(hasRings_),
+      emissive(emissive_) {}
 
 Vector3D Planet::gravitationalAcceleration(const Planet& other) const {
-    // F = G * m1 * m2 / r²
-    // a = F / m1 = G * m2 / r²
-    Vector3D direction = other.position - position;
-    double distanceSquared = direction.magnitudeSquared();
-    
-    // Softening parameter to prevent numerical instability at close distances
-    // This implements a Plummer potential: 1/(r² + ε²) where ε = 1km
-    const double epsilon = 1e6; // 1km softening parameter
-    const double epsilonSquared = epsilon * epsilon;
-    
-    // Use softened distance to avoid singularities
-    double denominator = distanceSquared + epsilonSquared;
-    double distance = sqrt(denominator);
-    
-    // Calculate acceleration magnitude with softened potential
-    // a = G * m2 / (r² + ε²)^(3/2) * r
-    double accelerationMagnitude = PlanetaryData::G * other.mass / (denominator * distance);
-    
-    // Direction from this planet to other planet
-    Vector3D accelerationVector = direction * (accelerationMagnitude / distance);
-    
-    return accelerationVector;
+    const Vector3D r = other.position - position;
+    const double eps = Constants::SOFTENING_EPSILON;
+    const double r2soft = r.magnitudeSquared() + eps * eps;
+    // (r^2 + eps^2)^(-3/2); r itself carries the direction and one
+    // power of distance, giving the inverse-square law.
+    const double inv = 1.0 / (r2soft * std::sqrt(r2soft));
+    return r * (Constants::G * other.mass * inv);
 }
 
 double Planet::distanceTo(const Planet& other) const {
@@ -62,12 +37,8 @@ double Planet::kineticEnergy() const {
 }
 
 double Planet::potentialEnergy(const Planet& other) const {
-    double distance = distanceTo(other);
-    // Avoid division by zero
-    if (distance < 1e3) distance = 1e3;
-    return -PlanetaryData::G * mass * other.mass / distance;
-}
-
-double Planet::mechanicalEnergy(const Planet& other) const {
-    return kineticEnergy() + potentialEnergy(other);
+    const double eps = Constants::SOFTENING_EPSILON;
+    const double r = std::sqrt((other.position - position).magnitudeSquared() +
+                               eps * eps);
+    return -Constants::G * mass * other.mass / r;
 }

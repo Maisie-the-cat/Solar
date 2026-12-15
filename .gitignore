@@ -1,0 +1,17 @@
+# Build directories
+/build/
+/build-*/
+cmake-build-*/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*~
+
+# Generated shader bytecode (SPIR-V is embedded from shaders/*.glsl
+# sources into src/rendering/shaders_spv.h; see README)
+*.spv
+
+# Captured frames
+*.ppm

@@ -1,66 +1,86 @@
 #pragma once
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 
 #include "planet.h"
-#include <vector>
-#include <memory>
 
+#include <cstddef>
+#include <string>
+#include <vector>
+
+// Newtonian N-body integrator.
+//
+// Integration scheme: kick-drift-kick leapfrog (second order,
+// symplectic, time-reversible). Accelerations are cached between
+// steps, so each step costs exactly one force evaluation. Each
+// pair interaction is evaluated once and applied to both bodies
+// with Newton's third law.
+//
+// Initial conditions for the solar system come from JPL Keplerian
+// elements propagated to the requested epoch (see PlanetaryData),
+// then shifted into the barycentric frame: total momentum is zero
+// and the centre of mass sits at the origin, so the Sun moves
+// around the barycentre as it really does instead of being pinned.
+//
+// The default maximum internal step is 6 hours. Mercury, the
+// fastest planet (88-day period, e = 0.206), then gets ~350 steps
+// per orbit, which keeps its leapfrog energy error bounded and
+// tiny. advance() subdivides any requested interval accordingly,
+// in either time direction.
 class NBodySimulator {
 public:
-    // Maximum number of bodies for DoS prevention
-    static constexpr size_t MAX_BODIES = 1000;
-    
-    // Maximum time step to prevent simulation instability
-    static constexpr double MAX_TIME_STEP = 86400.0; // 1 day
-    static constexpr double MIN_TIME_STEP = 1.0;    // 1 second
-    
-    // Constructor
-    NBodySimulator();
-    
-    // Initialize the solar system with NASA data
-    void initializeSolarSystem();
-    
-    // Add a planet to the simulation
-    void addPlanet(std::unique_ptr<Planet> planet);
-    
-    // Update the simulation by one time step
-    void update(double dt);
-    
-    // Get all planets
-    const std::vector<std::unique_ptr<Planet>>& getPlanets() const;
-    
-    // Get planet by name
-    Planet* getPlanet(const std::string& name);
-    
-    // Get the Sun (central body)
-    Planet* getSun();
-    
-    // Set time scale (1.0 = real time, >1.0 = faster, <1.0 = slower)
-    void setTimeScale(double scale);
-    
-    // Get time scale
-    double getTimeScale() const;
-    
-    // Calculate total energy of the system
-    double calculateTotalEnergy() const;
-    
-    // Calculate total momentum of the system
-    Vector3D calculateTotalMomentum() const;
-    
-    // Reset simulation to initial conditions
+    static constexpr std::size_t MAX_BODIES = 1000;
+    static constexpr double DEFAULT_MAX_STEP_SECONDS = 6.0 * 3600.0;
+
+    NBodySimulator() = default;
+
+    // Build Sun + 8 planets at the given Julian Date epoch.
+    void initializeSolarSystem(double epochJulianDate);
+    // Build at the current date/time.
+    void initializeSolarSystemNow();
+
+    // Add a body. Throws std::length_error past MAX_BODIES and
+    // std::invalid_argument for non-finite state or mass <= 0.
+    void addBody(Planet body);
+    void clear();
+
+    // Advance simulated time by `simSeconds` (may be negative to
+    // run backwards; leapfrog is time-reversible). Subdivided into
+    // steps of at most maxStepSeconds(). Throws on NaN/inf.
+    void advance(double simSeconds);
+
+    // One raw leapfrog step of exactly dt seconds (either sign).
+    // Callers wanting accuracy should use advance().
+    void step(double dt);
+
+    const std::vector<Planet>& bodies() const { return bodies_; }
+    const Planet* find(const std::string& name) const;
+
+    double epochJulianDate() const { return epochJd_; }
+    // Simulated seconds elapsed since the epoch (negative if the
+    // simulation has been run backwards past it).
+    double elapsedSeconds() const { return elapsed_; }
+    double currentJulianDate() const {
+        return epochJd_ + elapsed_ / 86400.0;
+    }
+
+    void setMaxStepSeconds(double seconds);
+    double maxStepSeconds() const { return maxStep_; }
+
+    double totalEnergy() const;        // joules, softened potential
+    Vector3D totalMomentum() const;    // kg m/s
+    Vector3D totalAngularMomentum() const;  // kg m^2/s, about origin
+
+    // Restore the state captured by initializeSolarSystem().
     void reset();
-    
-    // Save current state for reset
-    void saveInitialState();
-    
+
 private:
-    std::vector<std::unique_ptr<Planet>> planets;
-    std::vector<std::unique_ptr<Planet>> initialState;
-    double timeScale;
-    
-    // Calculate gravitational forces between all planets
-    void calculateGravitationalForces();
-    
-    // Initialize individual planets with NASA data
-    void initSun();
-    void initPlanet(const std::string& name);
+    void computeAccelerations();
+    void ensureAccelerations();
+
+    std::vector<Planet> bodies_;
+    std::vector<Planet> initial_;
+    double epochJd_ = 2451545.0;
+    double elapsed_ = 0.0;
+    double maxStep_ = DEFAULT_MAX_STEP_SECONDS;
+    bool accelerationsValid_ = false;
 };
