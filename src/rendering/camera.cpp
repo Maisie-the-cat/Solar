@@ -8,7 +8,7 @@
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kMinDistanceAu = 0.02;
+constexpr double kMinDistanceAu = 0.0005;
 constexpr double kMaxDistanceAu = 400.0;
 }  // namespace
 

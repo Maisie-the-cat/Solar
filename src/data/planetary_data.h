@@ -15,8 +15,10 @@
 // ephemeris and must not be used for navigation or pointing.
 //
 // "Earth" uses the Earth/Moon barycentre (EM Bary) elements, as JPL
-// publishes them, with the combined Earth+Moon mass. The Moon is not
-// simulated as a separate body.
+// publishes them. Luna is simulated as a separate body (see
+// moon_data.h); Earth and Luna are distributed about the EM Bary
+// state by mass. Other planets likewise carry their moon systems
+// distributed about the planet-system barycentre state.
 //
 // Masses and mean radii are NASA planetary fact sheet values
 // (https://nssdc.gsfc.nasa.gov/planetary/factsheet/).

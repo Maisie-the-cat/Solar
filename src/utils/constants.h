@@ -18,13 +18,12 @@ inline constexpr double SOLAR_MASS = 1.98847e30;
 // Earth mass (NASA planetary fact sheet), kg.
 inline constexpr double EARTH_MASS = 5.9722e24;
 
-// Plummer softening length, metres (1,000 km). This only regularises
-// the force at separations far below any planetary orbital distance;
-// at 1 AU its effect on the acceleration is of order (eps/r)^2,
-// roughly 4e-17 relative, i.e. utterly negligible for planet-planet
-// gravity. It exists so a hypothetical exact overlap cannot produce
-// a singularity.
-inline constexpr double SOFTENING_EPSILON = 1.0e6;
+// Plummer softening length, metres (10 km). With moons simulated,
+// the closest regular orbit is Phobos at ~9,376 km from Mars'
+// centre; eps = 10 km perturbs that force by ~(eps/r)^2 ~ 1e-6
+// relative, negligible, while still regularising a hypothetical
+// exact overlap so it cannot produce a singularity.
+inline constexpr double SOFTENING_EPSILON = 1.0e4;
 
 // Hard cap on body count. The force loop is O(N^2); this bounds the
 // work a caller can ask for. Enforced by NBodySimulator::addBody.

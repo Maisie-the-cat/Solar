@@ -10,7 +10,7 @@ layout(set = 0, binding = 0) uniform Camera {
 layout(location = 0) in vec3 fragWorldPos;
 layout(location = 1) in vec3 fragNormal;
 layout(location = 2) in vec4 fragColor;
-layout(location = 3) in vec2 fragParams;   // x emissive, y ring
+layout(location = 3) in vec4 fragParams;  // x emissive, y ring, z body, w radius
 layout(location = 4) in float fragRadial;
 
 layout(location = 0) out vec4 outColor;

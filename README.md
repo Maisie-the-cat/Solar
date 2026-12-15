@@ -1,10 +1,13 @@
 # Solar System Simulator
 
-A Newtonian N-body simulation of the Sun and the eight planets, with
-real masses, real orbital initial conditions from NASA JPL Keplerian
-elements, a Qt 6 desktop GUI, and a Vulkan renderer that draws the
-Sun, lit planets, Saturn's and Uranus's rings, fading orbit trails
-and a background starfield.
+A Newtonian N-body simulation of the Sun, the eight planets and
+62 moons, with real masses, real orbital initial conditions from
+NASA JPL Keplerian/mean elements, a Qt 6 desktop GUI with
+zoom/screenshot/video menus, and a Vulkan renderer (MSAA
+anti-aliasing, optional ray-traced shadows) that draws the Sun,
+lit planets and moons, Saturn's and Uranus's rings, fading orbit
+trails and a background starfield. An Apple Metal backend is
+included but **unverified** (see [Renderer](#renderer)).
 
 The physics is the point of this project, so it is worth stating
 plainly what is real and what is not:
@@ -28,6 +31,7 @@ Licence: **GPL-3.0-or-later** (see [LICENSE](LICENSE)).
 ## Contents
 
 - [Features](#features)
+- [Moons](#moons)
 - [Physics model](#physics-model)
 - [Initial conditions and accuracy](#initial-conditions-and-accuracy)
 - [Building](#building)
@@ -41,35 +45,94 @@ Licence: **GPL-3.0-or-later** (see [LICENSE](LICENSE)).
 
 ## Features
 
-- Sun + Mercury…Neptune as mutually gravitating bodies (every body
-  attracts every other body; nothing is pinned).
+- Sun + Mercury…Neptune + 62 moons (71 bodies) as mutually
+  gravitating bodies (every body attracts every other body;
+  nothing is pinned). `--planets-only` omits the moons.
 - Initial state for any date from JPL Keplerian elements and rates,
   propagated from J2000; defaults to the current date.
 - Kick-drift-kick leapfrog integration with cached accelerations,
-  6-hour maximum internal step, forward and reverse time.
+  5-minute maximum internal step (fast moons such as Metis and
+  Naiad, period ~0.29 days, get ~85 steps per orbit), forward and
+  reverse time.
 - Barycentric frame: zero total momentum, centre of mass at origin.
 - Qt 6 GUI: play/pause, reset to epoch, logarithmic speed control
   (0.01 to 365 simulated days per second), live date, energy and
   momentum diagnostics, per-body distance/speed/mass/radius.
-- Camera modes: orbit, follow a body, top-down; drag to rotate,
-  mouse wheel to zoom.
+- Camera modes: orbit, follow a body (planets or moons; follow
+  framing includes the regular moon system and starts from the
+  sunward side), top-down; drag to rotate, mouse wheel or
+  View-menu zoom in/out/reset (Ctrl++/Ctrl+-/Ctrl+0).
+- Menus: File (screenshot PNG/PPM, video recording to MP4 via
+  ffmpeg with PNG-frame fallback, quit), View (zoom, show moons,
+  show trails), Render (MSAA anti-aliasing Off/2x/4x/8x,
+  ray-traced shadows toggle, disabled with an explanation when
+  the GPU lacks VK_KHR_ray_query), Help (About).
 - Vulkan renderer: swapchain with resize handling, depth buffer,
   lit spheres with a correct day/night terminator, emissive Sun
   with limb darkening, alpha-blended banded rings for Saturn and
   Uranus (with their real axial tilts), orbit trails that fade with
   age, deterministic starfield, optional validation layers, and a
-  frame-capture mode used for automated visual verification.
+  frame-capture mode used for automated visual verification,
+  MSAA anti-aliasing with resolve, and optional ray-traced
+  shadows (VK_KHR_ray_query shadow rays to the Sun: eclipses and
+  moon shadows) with automatic raster fallback.
 - Headless console mode with no dependencies beyond a C++20
   compiler and CMake, for servers, CI and scripting.
 - Known-answer physics test suite (see [Testing](#testing)) run in
   CI in three configurations: headless, ASan/UBSan, and full
   Qt+Vulkan with a software-Vulkan render smoke test.
 
-Not implemented, and not claimed: moons as simulated bodies (Earth
-uses Earth/Moon barycentre elements with the combined mass),
-textures, relativity, tides, collisions, asteroids/comets, and
-planetary rotation/axial tilt for the globes themselves (ring tilt
-only). See [Limitations](#limitations).
+Not implemented, and not claimed: textures, relativity, tides,
+collisions, asteroids/comets, and planetary rotation/axial tilt
+for the globes themselves (ring tilt only). The Metal backend is
+present but unverified and not yet selectable in the GUI. See
+[Limitations](#limitations).
+
+## Moons
+
+62 moons are simulated as full N-body bodies: every moon of the
+eight planets for which JPL SSD publishes mean orbital elements
+and a measured or estimable mass/radius exists in the sources
+below. That is the honest meaning of "all moons" here: the
+hundreds of tiny irregular satellites found by recent surveys,
+most without reliable elements or masses, are **not** included,
+and inventing data for them would be worse than omitting them.
+
+| Parent | Moons simulated |
+|---|---|
+| Earth (1) | Luna |
+| Mars (2) | Phobos, Deimos |
+| Jupiter (17) | Metis, Adrastea, Amalthea, Thebe, Io, Europa, Ganymede, Callisto, Leda, Himalia, Lysithea, Elara, Ananke, Carme, Pasiphae, Sinope, Callirrhoe |
+| Saturn (16) | Pan, Daphnis, Atlas, Prometheus, Pandora, Epimetheus, Janus, Mimas, Enceladus, Tethys, Dione, Rhea, Titan, Hyperion, Iapetus, Phoebe |
+| Uranus (18) | Cordelia, Ophelia, Bianca, Cressida, Desdemona, Juliet, Portia, Rosalind, Cupid, Belinda, Perdita, Puck, Mab, Miranda, Ariel, Umbriel, Titania, Oberon |
+| Neptune (8) | Naiad, Thalassa, Despina, Galatea, Larissa, Proteus, Triton, Nereid |
+
+Data sources: JPL SSD Planetary Satellite Mean Elements
+(<https://ssd.jpl.nasa.gov/sats/elem/sep.html>) for semi-major
+axis, eccentricity, inclination, argument of periapsis, mean
+anomaly and node at epoch (J2000 for most; 2025-01-01 for the
+Uranus inner moons and 2020-01-01 for Nereid, kept as per-moon
+epochs rather than back-propagated), JPL SSD Physical Parameters
+for GM (mass = GM/G) and mean radius, and NASA NSSDC satellite
+fact sheets for sidereal periods and small-moon masses/radii.
+JPL warns mean elements are a precessing-ellipse fit, **not an
+ephemeris**: expect degree-level phase accuracy, worse for
+irregulars over decades. Reference planes differ per moon
+(ecliptic, parent equator, or local Laplace plane); equatorial/
+Laplace elements are oriented with the parent's IAU pole
+direction, with the Laplace plane approximated by the equator.
+Some small-moon masses are estimates and are flagged in
+`src/data/moon_data.h`: Uranus inner moons from radius at
+1,300 kg/m³, Callirrhoe order-of-magnitude only. Retrograde moons
+(Triton, Phoebe, Jupiter's Pasiphae/Carme groups, …) orbit
+retrograde through inclinations over 90°, as in reality.
+
+Resonant/co-orbital dynamics (Io–Europa–Ganymede Laplace
+resonance, Janus–Epimetheus orbit swaps, Prometheus–Pandora
+chaos) are **not** faithfully reproduced: mean elements average
+them out and the point-mass model has no J2 or tides. The moons
+are in the right places on average, with the right periods and
+masses, and they gravitate mutually — that is the claim, no more.
 
 ## Physics model
 
@@ -84,9 +147,10 @@ a_i = Σ_j  G · m_j · r_ij / (|r_ij|² + ε²)^(3/2)
 
 where `r_ij` is the vector from body *i* to body *j*,
 `G = 6.67430×10⁻¹¹ m³ kg⁻¹ s⁻²` (CODATA 2018), and the softening
-length `ε = 10⁶ m` (1,000 km). Softening only regularises the force
-at separations far below any planetary distance: at 1 AU it changes
-the acceleration by a relative factor of order (ε/r)² ≈ 4×10⁻¹⁷.
+length `ε = 10⁴ m` (10 km). Softening only regularises the force
+at separations far below any orbital distance: even for Phobos
+(9,376 km from Mars' centre) it changes the acceleration by only
+~(ε/r)² ≈ 10⁻⁶ relative.
 The energy diagnostic uses the matching softened potential,
 `U = −G·m₁·m₂ / sqrt(|r|² + ε²)`, so force and energy are
 consistent.
@@ -108,8 +172,8 @@ one force evaluation, and each pair interaction is evaluated once
 and applied to both bodies via Newton's third law.
 
 `advance()` subdivides any requested interval into steps of at most
-6 hours. Mercury — the fastest planet, 88-day period,
-eccentricity 0.206 — then gets roughly 350 steps per orbit. Over
+5 minutes. The fastest moons (Naiad/Metis, ~0.294-day periods)
+then get roughly 85 steps per orbit and Mercury about 25,000. Over
 one Julian year from J2000 the measured relative total-energy drift
 is about 4×10⁻¹¹, and Earth returns to within 0.0034 AU of its
 starting point (the residual is mostly that a Julian year is not
@@ -145,18 +209,20 @@ vx = −(μ/h)·sin ν,   vy = (μ/h)·(e + cos ν),
 which at perihelion is purely tangential, as it must be. The
 resulting heliocentric states are then shifted into the barycentric
 frame. Masses and mean radii are NASA planetary fact sheet values
-(<https://nssdc.gsfc.nasa.gov/planetary/factsheet/>); Earth uses the
-Earth/Moon barycentre elements with the combined Earth+Moon mass
-(6.0457×10²⁴ kg), because that is how JPL publishes them.
+(<https://nssdc.gsfc.nasa.gov/planetary/factsheet/>). Earth uses
+the Earth/Moon barycentre elements as JPL publishes them, with
+Earth and Luna then distributed about that state by mass; every
+planet system is likewise distributed about its barycentre state.
 
 JPL's nominal errors for this approximation over 1800–2050 reach
 about 1,000 km (Mercury) to 1.5 million km (Saturn) in heliocentric
 distance and up to 600 arcseconds in Saturn's longitude. After the
 initial epoch, accuracy is further limited by the Newtonian model
 itself: no relativity (Mercury's perihelion precession will be
-wrong by the famous 43 arcseconds per century), no lunar
-perturbation on Earth, no major asteroids, no solar oblateness or
-radiation pressure. Within those limits the dynamics are honest:
+wrong by the famous 43 arcseconds per century), no major
+asteroids, no solar oblateness or radiation pressure, and no
+parent-planet oblateness (J2), which shifts close-moon periods by
+~0.25% (e.g. Janus) from their observed values. Within those limits the dynamics are honest:
 orbits have the right periods (Mercury 87.969 days, Earth
 365.256 days, Neptune 164.8 years — all checked by tests), the
 right speeds (Earth 29.78 km/s mean, 30.29 km/s near perihelion in
@@ -202,8 +268,11 @@ showing a fake black rectangle, and the simulation controls and
 statistics still run. `-DWITH_VULKAN=ON` without Qt is rejected at
 configure time, because Qt provides the window and Vulkan surface.
 
-Other options: `-DBUILD_TESTS=OFF`, and
-`-DENABLE_SANITIZERS=ON` for AddressSanitizer + UBSan builds.
+Other options: `-DBUILD_TESTS=OFF`,
+`-DENABLE_SANITIZERS=ON` for AddressSanitizer + UBSan builds, and
+`-DWITH_METAL=ON` on macOS for the **unverified** Metal backend
+(rejected at configure time on non-Apple platforms; see
+`src/rendering/metal/README-metal.md`).
 Warnings are enabled (`-Wall -Wextra -Wpedantic`, `/W4` on MSVC)
 and the tree builds warning-free.
 
@@ -221,8 +290,15 @@ SolarSystemSimulator [options]
   --distance AU        GUI: initial camera distance in AU
   --follow NAME        GUI: follow a body (e.g. Saturn)
   --validation         GUI: enable Vulkan validation layers if available
-  --capture FILE.ppm   GUI: render, save a PPM frame, quit
+  --capture FILE       GUI: render, save a PNG/PPM frame, quit
   --capture-frames N   frames to render before capture (default 30)
+  --msaa N             GUI: anti-aliasing samples 1/2/4/8 (default 4)
+  --ray-tracing        GUI: ray-traced shadows if GPU supports it
+  --planets-only       omit the 62 moons
+  --all-bodies         console: list moons as well as planets
+  --record-video FILE  GUI: record MP4 via ffmpeg, then quit
+  --record-frames N    video frames to record (default 90)
+  --record-fps N       video frame rate (default 30)
   --help               usage text
 ```
 
@@ -232,17 +308,27 @@ Examples:
 # One year from J2000 in the console, with energy-drift report
 ./build/bin/SolarSystemSimulator --console --epoch 2000-01-01 --days 365.25
 
-# GUI starting today, following Saturn
+# GUI starting today, following Saturn (moons framed)
 ./build/bin/SolarSystemSimulator --follow Saturn
+
+# Jupiter system with ray-traced shadows, screenshot to PNG
+./build/bin/SolarSystemSimulator --follow Jupiter --ray-tracing \
+    --capture jupiter.png --capture-frames 60
+
+# Record a 2-second Saturn video (needs ffmpeg)
+./build/bin/SolarSystemSimulator --follow Saturn --speed 2 \
+    --record-video saturn.mp4 --record-frames 60 --record-fps 30
 
 # Headless render check (software Vulkan works: Mesa lavapipe)
 xvfb-run ./build/bin/SolarSystemSimulator --epoch 2026-12-15 \
-    --speed 20 --distance 6 --capture frame.ppm --capture-frames 300
+    --speed 5 --distance 6 --capture frame.png --capture-frames 60
 ```
 
 The console prints initial and final state tables (position in AU,
-heliocentric distance, orbital speed), total energy and momentum,
-and the relative energy drift over the run.
+heliocentric distance, orbital speed; planets only unless
+`--all-bodies`), total energy and momentum, and the relative
+energy drift over the run. A simulated year with all 71 bodies
+takes a few seconds (about 10⁵ leapfrog steps × 2,485 pairs).
 
 ## Controls
 
@@ -250,6 +336,12 @@ and the relative energy drift over the run.
 |---|---|
 | Drag (left mouse) | Orbit camera around its target |
 | Mouse wheel | Zoom in/out |
+| View → Zoom In / Out / Reset | Zoom (Ctrl++ / Ctrl+- / Ctrl+0, also +/-/0 keys) |
+| View → Show Moons / Trails | Toggle moon bodies and orbit trails |
+| File → Take Screenshot | Save PNG/PPM (Ctrl+Shift+S) |
+| File → Start/Stop Video Recording | Record MP4 via ffmpeg (Ctrl+Shift+R) |
+| Render → Anti-Aliasing | MSAA Off / 2x / 4x / 8x (clamped to GPU) |
+| Render → Ray-Traced Shadows | Toggle VK_KHR_ray_query shadows |
 | Space | Play / pause |
 | R | Reset to the epoch state |
 | Speed slider | 0.01–365 simulated days per second (logarithmic) |
@@ -258,8 +350,14 @@ and the relative energy drift over the run.
 
 Top-down mode looks along ecliptic north with ecliptic +x to the
 right, so orbits run counter-clockwise on screen. Follow mode
-tracks the selected body while still allowing drag-orbit and zoom;
-switching to it frames the body at twelve visual radii.
+tracks the selected body (the body selector lists moons indented
+under their parent) while still allowing drag-orbit and zoom;
+switching to it frames the planet plus its regular moon system
+from the sunward side. Screenshots save the rendered frame as
+PNG (or PPM by extension). Video recording captures PNG frames
+and encodes MP4 (H.264) with ffmpeg when available; without
+ffmpeg the frame sequence is kept and the status bar says so —
+a video file is never faked.
 
 ## Renderer
 
@@ -290,9 +388,33 @@ Vulkan implementation, not a placeholder:
 - Shaders are GLSL in `shaders/`, compiled to SPIR-V and embedded
   in `src/rendering/shaders_spv.h`, so the program needs no shader
   files at runtime and CI needs no shader compiler.
-- Frame capture (`--capture`) copies the swapchain image to a PPM
-  when the surface supports `TRANSFER_SRC`, which is how the
-  renderer is visually verified in CI and during development.
+- Frame capture copies the swapchain image to RGBA pixels when
+  the surface supports `TRANSFER_SRC`; the GUI saves PNG/PPM
+  screenshots and PNG frame sequences for video from the same
+  path, which is how the renderer is visually verified in CI.
+- MSAA anti-aliasing (Off/2x/4x/8x, default 4x, clamped to the
+  device's colour+depth sample counts): multisampled colour and
+  depth attachments resolved into the swapchain image. Changing
+  it recreates the swapchain.
+- Optional ray-traced shadows (`--ray-tracing`, Render menu):
+  when the device exposes `VK_KHR_ray_query` +
+  `VK_KHR_acceleration_structure` and the corresponding features,
+  a unit-sphere BLAS is instanced per body in a per-frame TLAS
+  and the body fragment shader (`shaders/body_rt.frag`) traces a
+  shadow ray from each lit point toward the Sun — eclipses and
+  moon shadows are real occlusion, not a texture trick. Without
+  support the toggle is disabled with an explanation and the
+  raster path is used. Verified on Mesa lavapipe (software ray
+  tracing, including a moon shadow captured on Jupiter); real RT
+  hardware is unverified by the maintainer.
+- Apple Metal backend (`src/rendering/metal/`): a complete
+  draft backend mirroring this renderer (instanced lit spheres,
+  rings, trails, starfield, MSAA, capture), build-gated behind
+  `-DWITH_METAL=ON` on macOS only. **UNVERIFIED**: it was written
+  on Linux with no Apple SDK and has never been compiled, linked
+  or run; it is not yet selectable in the GUI. See
+  `src/rendering/metal/README-metal.md` for integration and a
+  first-run checklist before trusting it.
 - Validation layers are opt-in (`--validation`) and only requested
   if actually installed; requesting a missing layer would make
   instance creation fail on machines without the Vulkan SDK.
@@ -300,7 +422,11 @@ Vulkan implementation, not a placeholder:
 Visual scale, stated plainly: positions and distances are true AU
 scale. Display radii are `0.30 AU` for the Sun and
 `0.045 AU · sqrt(R/R⊕)` capped at `0.15 AU` for planets (Mercury
-≈0.028 AU, Earth 0.045 AU, Jupiter 0.15 AU). Rings use the real
+≈0.028 AU, Earth 0.045 AU, Jupiter 0.15 AU) at system scale, and
+shrink toward true size as the camera zooms into a planet system
+(distance-aware scaling), so moons orbit outside the rendered
+planet instead of inside it. Moon display radii cap at 0.015 AU.
+Rings use the real
 axial tilts of Saturn (26.7°) and Uranus (97.8°) but stylised
 banding. Colours are representative, not textured. The starfield is
 a deterministic 2,500-point shell at 120 AU, purely decorative.
@@ -313,13 +439,16 @@ src/
   data/planetary_data.*     JPL elements/rates, masses, radii,
                             Kepler solver, element -> state vector,
                             Julian-date conversions
+  data/moon_data.*          62 moons: JPL mean elements, masses,
+                            parent-relative state vectors
   physics/planet.*          one body; gravity + energy of a pair
   physics/nbody.*           leapfrog integrator, barycentric
                             initialisation, diagnostics
   rendering/camera.*        orbit/follow/top-down camera, scene
                             frame mapping, visual size scale
   rendering/scene.h         Vulkan-free scene description
-  rendering/vulkan_renderer.*  the Vulkan renderer
+  rendering/vulkan_renderer.*  Vulkan renderer (MSAA, ray query)
+  rendering/metal/          Apple Metal backend (UNVERIFIED)
   rendering/shaders_spv.h   embedded SPIR-V (generated)
   gui/main_window.*         window, time model, trails, input
   gui/control_panel.*       playback/speed/camera/stats panel
@@ -333,8 +462,10 @@ The physics core (`solar_core` CMake target: data, physics, camera,
 maths) has no Qt or Vulkan dependency, which is what makes the
 headless build and the test suite dependency-free. The GUI time
 model advances the simulator by real elapsed time × speed, capped
-at 30 simulated days per tick so a stalled frame cannot cause a
-catch-up burst; statistics refresh at 4 Hz because they are O(N²)
+at 2 simulated days per tick (576 five-minute steps with moons)
+so a stalled frame cannot cause a catch-up burst and the frame
+rate stays usable at high requested speeds; statistics refresh
+at 4 Hz because they are O(N²)
 diagnostics, while rendering runs at display rate.
 
 ## Testing
@@ -354,6 +485,9 @@ it exits non-zero on any failure. It checks, among other things:
 - Barycentric momentum ~0; total energy relative drift < 10⁻⁷ and
   angular momentum conserved over a simulated year; Mercury stays
   in its orbit; Mercury/Neptune periods from element rates.
+- Moons: 62 in the data set, Luna/Io distances, Triton retrograde,
+  Phobos/Io still bound and energy conserved over 30 days with
+  moons, planets-only mode has 9 bodies; camera zoom in/out/clamp.
 - Leapfrog time-reversibility over 90 days.
 - Input validation: NaN advance, zero step, negative max step and
   exceeding the 1,000-body cap are all rejected.
@@ -362,28 +496,34 @@ it exits non-zero on any failure. It checks, among other things:
 
 CI (`.github/workflows/ci.yml`) runs three jobs on every push and
 pull request: headless build + tests + one-year console smoke test;
-ASan/UBSan build + tests; and Qt+Vulkan build + tests + a real
-rendered-frame capture under Xvfb with Mesa lavapipe software
-Vulkan. The renderer has additionally been visually verified
-during development by capturing frames (system view, trails,
-Saturn follow view) and inspecting them; it has not yet been run
-on a physical discrete GPU by the maintainer, so driver-specific
-behaviour there is unverified — reports welcome.
+ASan/UBSan build + tests; and Qt+Vulkan build + tests + rendered
+captures under Xvfb with Mesa lavapipe software Vulkan (MSAA PNG
+capture, ray-traced Jupiter capture, ffmpeg MP4 recording). The
+renderer has additionally been visually verified during
+development by capturing frames (system view, Jupiter with
+Galilean moons and a ray-traced moon shadow, Earth–Luna, Saturn
+video frame) and inspecting them; it has not yet been run on a
+physical discrete GPU by the maintainer, so driver-specific
+behaviour there (including hardware ray tracing) is unverified —
+reports welcome. The Metal backend is unverified entirely.
 
 ## Limitations
 
 - Newtonian gravity only: no general relativity, so Mercury's
   perihelion precession is missing its relativistic 43″/century.
-- No moons as bodies, no asteroids/comets, no collisions, no
-  tides, no radiation pressure, no planetary rotation or globe
-  axial tilt, no textures.
+- No asteroids/comets, no collisions, no tides, no radiation
+  pressure, no planetary rotation or globe axial tilt, no
+  textures. Moon data covers the 62 moons with reliable elements
+  (see [Moons](#moons)); hundreds of tiny irregulars are omitted.
+  No parent J2 oblateness, so close-moon periods drift ~0.25%
+  from observed and resonant dynamics are not faithful.
 - Initial conditions are JPL approximate elements (see accuracy
   notes above); the integrator faithfully evolves those initial
   conditions, it cannot make them more accurate than they are.
 - Dates use UTC in place of TT/TDB; the ~69-second offset is far
   below the elements' accuracy and is ignored deliberately.
 - The force loop is O(N²) with a 1,000-body cap. That is the right
-  trade-off for nine bodies (36 pairs); Barnes–Hut or GPU compute
+  trade-off for 71 bodies (2,485 pairs); Barnes–Hut or GPU compute
   would only matter with thousands of asteroids, at which point a
   structure-of-arrays layout and OpenMP over bodies is the honest
   first step (see [OPTIMIZATIONS.md](OPTIMIZATIONS.md)).
@@ -394,7 +534,7 @@ Regenerating the embedded SPIR-V after editing shaders:
 
 ```bash
 for s in shaders/*.vert shaders/*.frag; do
-  glslangValidator -V "$s" -o "$s.spv"
+  glslangValidator -V --target-env vulkan1.2 "$s" -o "$s.spv"
 done
 python3 - <<'EOF'
 import pathlib, struct
@@ -412,7 +552,7 @@ out = ["#pragma once",
 "#include <cstdint>",
 "",
 "namespace shaders {"]
-for name in ["body_vert", "body_frag", "trail_vert", "trail_frag"]:
+for name in ["body_vert", "body_frag", "body_rt_frag", "trail_vert", "trail_frag"]:
     data = pathlib.Path(f"shaders/{name.replace('_', '.', 1)}.spv").read_bytes()
     words = struct.unpack("<%dI" % (len(data) // 4), data)
     out.append(f"inline constexpr std::uint32_t {name}[] = {{")

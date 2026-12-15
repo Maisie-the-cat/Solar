@@ -30,11 +30,18 @@ public:
     bool isInitialised() const { return renderer_ != nullptr; }
     std::string deviceName() const;
 
-    // Draw one frame; optionally capture it to a PPM file.
+    // Draw one frame; optionally capture it as RGBA pixels.
     bool renderFrame(const Camera& camera,
                      const std::vector<RenderBody>& bodies,
                      const std::vector<RenderTrail>& trails,
-                     const std::string& capturePpmPath = "");
+                     struct CaptureFrame* capture = nullptr);
+
+    void setMsaaSamples(int samples);
+    int msaaSamples() const;
+    int maxMsaaSamples() const;
+    bool rayTracingSupported() const;
+    bool rayTracingEnabled() const;
+    void setRayTracingEnabled(bool enabled);
 
 protected:
     void exposeEvent(QExposeEvent* event) override;
