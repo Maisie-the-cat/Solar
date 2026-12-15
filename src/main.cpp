@@ -117,11 +117,16 @@ bool parseArgs(int argc, char** argv, CliOptions& opts) {
         } else if (arg == "--speed") {
             const char* v = needValue("--speed");
             if (!v || !parseDouble(v, opts.daysPerSecond) ||
-                opts.daysPerSecond <= 0) return false;
+                opts.daysPerSecond <= 0 || opts.daysPerSecond > 1e6) {
+                return false;
+            }
         } else if (arg == "--distance") {
             const char* v = needValue("--distance");
             if (!v || !parseDouble(v, opts.cameraDistanceAu) ||
-                opts.cameraDistanceAu <= 0) return false;
+                opts.cameraDistanceAu <= 0 ||
+                opts.cameraDistanceAu > 1e6) {
+                return false;
+            }
         } else if (arg == "--follow") {
             const char* v = needValue("--follow");
             if (!v) return false;
@@ -166,7 +171,10 @@ bool parseArgs(int argc, char** argv, CliOptions& opts) {
         } else if (arg == "--capture-frames") {
             const char* v = needValue("--capture-frames");
             double frames = 0;
-            if (!v || !parseDouble(v, frames) || frames < 1) return false;
+            if (!v || !parseDouble(v, frames) || frames < 1 ||
+                frames > 1000000) {
+                return false;
+            }
             opts.captureAfterFrames = static_cast<int>(frames);
         } else {
             std::cerr << "unknown option: " << arg << '\n';

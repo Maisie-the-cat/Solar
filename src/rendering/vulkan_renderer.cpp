@@ -374,6 +374,10 @@ VulkanRenderer::Buffer VulkanRenderer::uploadGeometry(
         size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
             VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (staging.mapped == nullptr || data == nullptr) {
+        destroyBuffer(staging);
+        throw std::runtime_error("geometry upload buffer is not mapped");
+    }
     std::memcpy(staging.mapped, data, static_cast<std::size_t>(size));
     Buffer deviceBuffer = createBuffer(
         size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -1307,6 +1311,9 @@ void VulkanRenderer::recordCommandBuffer(
     }
     if (totalTrailVertices > 0) {
         auto* dst = static_cast<TrailVertex*>(trailVertices_.mapped);
+        if (dst == nullptr) {
+            throw std::runtime_error("trail buffer is not mapped");
+        }
         std::vector<std::pair<std::uint32_t, std::uint32_t>> draws;
         std::uint32_t offset = 0;
         for (const RenderTrail& trail : trails) {
@@ -1514,6 +1521,9 @@ bool VulkanRenderer::drawFrame(const Camera& camera,
     ubo.lightPos[3] =
         bodies.empty() ? 0.0f
                        : static_cast<float>(bodies.front().visualRadiusAu);
+    if (uniformBuffers_[currentFrame_].mapped == nullptr) {
+        throw std::runtime_error("uniform buffer is not mapped");
+    }
     std::memcpy(uniformBuffers_[currentFrame_].mapped, &ubo, sizeof(ubo));
 
     VkCommandBuffer cmd = commandBuffers_[currentFrame_];
@@ -1879,6 +1889,9 @@ void VulkanRenderer::buildTopLevelAccelerationStructure(
         vkGetAccelAddress_(device_, &blasAddrInfo);
     auto* instances = static_cast<VkAccelerationStructureInstanceKHR*>(
         tlasInstances_[currentFrame_].mapped);
+    if (instances == nullptr) {
+        throw std::runtime_error("TLAS instance buffer is not mapped");
+    }
     for (std::size_t i = 0; i < count; ++i) {
         const RenderBody& body = bodies[i];
         const float r = static_cast<float>(body.visualRadiusAu);
