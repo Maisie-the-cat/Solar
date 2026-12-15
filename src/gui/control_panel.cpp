@@ -51,11 +51,16 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     dateLabel_ = new QLabel(infoBox);
     statsLabel_ = new QLabel(infoBox);
     bodyInfoLabel_ = new QLabel(infoBox);
-    for (QLabel* label : {dateLabel_, statsLabel_, bodyInfoLabel_}) {
-        label->setWordWrap(true);
-        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        infoLayout->addWidget(label);
-    }
+    // Qt parent ownership: infoBox owns the layout and labels.
+    dateLabel_->setWordWrap(true);
+    dateLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    infoLayout->addWidget(dateLabel_);
+    statsLabel_->setWordWrap(true);
+    statsLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    infoLayout->addWidget(statsLabel_);
+    bodyInfoLabel_->setWordWrap(true);
+    bodyInfoLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    infoLayout->addWidget(bodyInfoLabel_);
     layout->addWidget(infoBox);
 
     auto* help = new QLabel(
