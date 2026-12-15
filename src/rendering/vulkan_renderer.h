@@ -30,6 +30,13 @@
 #include <string>
 #include <vector>
 
+// One captured frame, RGBA8, row-major, top row first.
+struct CaptureFrame {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<std::uint8_t> rgba;
+};
+
 class VulkanRenderer {
 public:
     // `instance` and `surface` must outlive the renderer.
@@ -45,18 +52,39 @@ public:
     // Draw one frame. Returns false if the frame was skipped
     // because the swapchain was out of date / the window is
     // minimised; the caller should simply call again next tick.
-    // If capturePpmPath is non-empty, the rendered frame is also
-    // written to that path as a binary PPM (used for automated
-    // visual verification; requires TRANSFER_SRC swapchain usage,
-    // which is requested when the surface supports it).
+    // If `capture` is non-null, the rendered frame is copied into
+    // it as RGBA8 (screenshots/video; requires TRANSFER_SRC
+    // swapchain usage, requested when the surface supports it).
     bool drawFrame(const Camera& camera,
                    const std::vector<RenderBody>& bodies,
                    const std::vector<RenderTrail>& trails,
                    const Vector3D& lightPosAu,
-                   const std::string& capturePpmPath = "");
+                   CaptureFrame* capture = nullptr);
 
     std::string deviceName() const { return deviceName_; }
     bool captureSupported() const { return captureSupported_; }
+
+    // Anti-aliasing: requested MSAA sample count (1 = off, 2/4/8).
+    // Clamped to what the device supports for colour+depth;
+    // changing it recreates the swapchain on the next frame.
+    void setMsaaSamples(int samples);
+    int msaaSamples() const;
+    int maxMsaaSamples() const { return maxMsaaSamples_; }
+
+    // Optional ray tracing (VK_KHR_ray_query shadow rays toward
+    // the Sun, giving true eclipses/shadowing between bodies).
+    // Supported only when the device exposes the ray-query and
+    // acceleration-structure extensions and features; otherwise
+    // the raster path is used and the toggle is disabled in the
+    // GUI with an explanation. Verified on Mesa lavapipe (software
+    // ray tracing); real RT hardware behaviour is unverified here.
+    bool rayTracingSupported() const { return rayTracingSupported_; }
+    bool rayTracingEnabled() const {
+        return rayTracingSupported_ && rayTracingEnabled_;
+    }
+    void setRayTracingEnabled(bool enabled) {
+        rayTracingEnabled_ = enabled;
+    }
 
     // Documented visual size scale: Sun 0.30 AU; planets
     // 0.045 AU * sqrt(R / R_earth), capped at 0.15 AU. Mercury is
@@ -101,7 +129,12 @@ private:
                              const std::vector<RenderBody>& bodies,
                              const std::vector<RenderTrail>& trails,
                              const Vector3D& lightPosAu, bool capture);
-    void writeCapturePpm(const std::string& path);
+    void readCapturePixels(CaptureFrame& capture);
+    void createRayTracingResources();
+    void destroyRayTracingResources();
+    void buildTopLevelAccelerationStructure(
+        VkCommandBuffer cmd, const std::vector<RenderBody>& bodies);
+    VkDeviceAddress bufferDeviceAddress(VkBuffer buffer);
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
@@ -124,6 +157,13 @@ private:
     std::vector<VkImageView> swapchainViews_;
     std::vector<VkFramebuffer> framebuffers_;
 
+    VkImage msaaColorImage_ = VK_NULL_HANDLE;
+    VkDeviceMemory msaaColorMemory_ = VK_NULL_HANDLE;
+    VkImageView msaaColorView_ = VK_NULL_HANDLE;
+    VkSampleCountFlagBits sampleCount_ = VK_SAMPLE_COUNT_4_BIT;
+    int requestedMsaaSamples_ = 4;
+    int maxMsaaSamples_ = 1;
+
     VkImage depthImage_ = VK_NULL_HANDLE;
     VkDeviceMemory depthMemory_ = VK_NULL_HANDLE;
     VkImageView depthView_ = VK_NULL_HANDLE;
@@ -133,6 +173,38 @@ private:
     VkDescriptorSetLayout descriptorLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline bodyPipeline_ = VK_NULL_HANDLE;
+    VkPipeline bodyRtPipeline_ = VK_NULL_HANDLE;
+    VkPipelineLayout bodyRtPipelineLayout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout rtDescriptorLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool rtDescriptorPool_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSet> rtDescriptorSets_;
+
+    // Ray tracing (all null unless rayTracingSupported_).
+    bool rayTracingSupported_ = false;
+    bool rayTracingEnabled_ = false;
+    struct AccelStruct {
+        VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+        Buffer buffer;
+    };
+    AccelStruct blas_;
+    // Per-frame-in-flight TLAS/instances/scratch: rebuilding a
+    // shared TLAS while the previous frame's ray queries still
+    // read it is a data race (observed as a lavapipe segfault).
+    static constexpr std::uint32_t kRtFrames = 2;
+    AccelStruct tlas_[kRtFrames];
+    Buffer rtSphereVertices_, rtSphereIndices_;
+    std::uint32_t rtSphereIndexCount_ = 0;
+    Buffer tlasInstances_[kRtFrames];
+    Buffer tlasScratch_[kRtFrames];
+    std::size_t tlasInstanceCapacity_ = 0;
+    // Extension entry points (loaded when supported).
+    PFN_vkCreateAccelerationStructureKHR vkCreateAccel_ = nullptr;
+    PFN_vkDestroyAccelerationStructureKHR vkDestroyAccel_ = nullptr;
+    PFN_vkGetAccelerationStructureBuildSizesKHR vkGetAccelBuildSizes_ =
+        nullptr;
+    PFN_vkCmdBuildAccelerationStructuresKHR vkCmdBuildAccel_ = nullptr;
+    PFN_vkGetAccelerationStructureDeviceAddressKHR vkGetAccelAddress_ =
+        nullptr;
     VkPipeline ringPipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout trailPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline trailPipeline_ = VK_NULL_HANDLE;

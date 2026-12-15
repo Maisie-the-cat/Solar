@@ -19,6 +19,10 @@ struct Planet {
     Vector3D color{1, 1, 1};  // linear RGB 0..1, display only
     bool hasRings = false;    // display only; rings are not simulated
     bool emissive = false;    // display only (the Sun)
+    std::string parentName;   // empty for Sun/planets; planet for moons
+    bool isMoon = false;
+    double orbitalPeriodDays = 0.0;  // initial-elements period, info/trails
+    double semiMajorAxisKm = 0.0;    // parent-relative for moons
 
     Planet() = default;
     Planet(std::string name_, Vector3D position_, Vector3D velocity_,

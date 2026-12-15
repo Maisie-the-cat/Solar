@@ -19,7 +19,7 @@ layout(push_constant) uniform Push {
 layout(location = 0) out vec3 fragWorldPos;
 layout(location = 1) out vec3 fragNormal;
 layout(location = 2) out vec4 fragColor;
-layout(location = 3) out vec2 fragParams;
+layout(location = 3) out vec4 fragParams;
 layout(location = 4) out float fragRadial;  // ring radius factor
 
 void main() {
@@ -27,7 +27,7 @@ void main() {
     fragWorldPos = world.xyz;
     fragNormal = normalize(mat3(push.model) * inNormal);
     fragColor = push.color;
-    fragParams = push.params.xy;
+    fragParams = push.params;
     fragRadial = length(inPosition.xz);
     gl_Position = cam.viewProj * world;
 }

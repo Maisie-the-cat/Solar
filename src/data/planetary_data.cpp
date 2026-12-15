@@ -35,12 +35,13 @@ const std::vector<PlanetData>& table() {
           3.39467605, -0.00078890, 181.97909950, 58517.81538729,
           131.60246718, 0.00268329, 76.67984255, -0.27769418},
          4.8675e24, 6051.8, {0.90, 0.76, 0.50}, false},
-        // Earth/Moon barycentre elements; combined Earth+Moon mass.
-        {"Earth", "Our home planet (Earth/Moon barycentre elements)",
+        // Earth/Moon barycentre elements; Earth mass alone (Luna is
+        // simulated separately and distributed about this state).
+        {"Earth", "Our home planet (elements: Earth/Moon barycentre)",
          {1.00000261, 0.00000562, 0.01671123, -0.00004392,
           -0.00001531, -0.01294668, 100.46457166, 35999.37244981,
           102.93768193, 0.32327364, 0.0, 0.0},
-         6.0457e24, 6371.0, {0.20, 0.45, 0.95}, false},
+         5.9722e24, 6371.0, {0.20, 0.45, 0.95}, false},
         {"Mars", "The red planet",
          {1.52371034, 0.00001847, 0.09339410, 0.00007882,
           1.84969142, -0.00813131, -4.55343205, 19140.30268499,

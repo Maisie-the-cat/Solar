@@ -4,7 +4,9 @@
 // PASS/FAIL and the process exits non-zero if any fail, so CTest and
 // CI can gate on it directly.
 
+#include "../src/data/moon_data.h"
 #include "../src/data/planetary_data.h"
+#include "../src/rendering/camera.h"
 #include "../src/physics/nbody.h"
 #include "../src/utils/constants.h"
 #include "../src/utils/matrix4x4.h"
@@ -112,7 +114,7 @@ void testCircularTwoBodyPeriod() {
 void testSolarSystemConservation() {
     NBodySimulator sim;
     sim.initializeSolarSystem(Constants::J2000_JD);
-    check(sim.bodies().size() == 9, "solar system has 9 bodies");
+    check(sim.bodies().size() == 71, "solar system has 71 bodies (Sun+8+62 moons)");
     const double p0 = sim.totalMomentum().magnitude();
     // Barycentric frame: momentum zero to numerical precision
     // relative to a typical planetary momentum (~1e29 kg m/s).
@@ -155,6 +157,65 @@ void testMercuryPeriod() {
                                          100.0);
     check(near(neptuneYears, 164.8, 0.01),
           "Neptune orbital period = 164.8 years", num(neptuneYears));
+}
+
+void testMoons() {
+    check(MoonDataSet::all().size() == 62, "62 moons with reliable data");
+    NBodySimulator sim;
+    sim.initializeSolarSystem(Constants::J2000_JD);
+    const Planet* luna = sim.find("Luna");
+    const Planet* earth = sim.find("Earth");
+    check(luna != nullptr && luna->isMoon && luna->parentName == "Earth",
+          "Luna present as Earth moon");
+    const double lunaKm = luna->distanceTo(*earth) / 1000.0;
+    check(lunaKm > 350000 && lunaKm < 410000,
+          "Luna distance ~384,400 km", num(lunaKm));
+    const Planet* io = sim.find("Io");
+    const Planet* jupiter = sim.find("Jupiter");
+    const double ioKm = io->distanceTo(*jupiter) / 1000.0;
+    check(ioKm > 400000 && ioKm < 445000, "Io distance ~421,800 km",
+          num(ioKm));
+    // Triton is retrograde: its orbital angular momentum about
+    // Neptune points against Neptune's heliocentric angular
+    // momentum (dominated by the ecliptic-north component).
+    const Planet* triton = sim.find("Triton");
+    const Planet* neptune = sim.find("Neptune");
+    const Vector3D relPos = triton->position - neptune->position;
+    const Vector3D relVel = triton->velocity - neptune->velocity;
+    check(relPos.cross(relVel).z < 0,
+          "Triton orbits retrograde");
+    // Fast moons stay bound and energy is conserved over 30 days
+    // at the default 5-minute step.
+    const double e0 = sim.totalEnergy();
+    sim.advance(30 * Constants::SECONDS_PER_DAY);
+    const double e1 = sim.totalEnergy();
+    check(std::abs((e1 - e0) / e0) < 1e-8,
+          "energy conserved with moons over 30 days",
+          num((e1 - e0) / e0));
+    const double phobosKm =
+        sim.find("Phobos")->distanceTo(*sim.find("Mars")) / 1000.0;
+    check(phobosKm > 8500 && phobosKm < 10300,
+          "Phobos still bound after 30 days", num(phobosKm));
+    const double ioKmAfter =
+        sim.find("Io")->distanceTo(*sim.find("Jupiter")) / 1000.0;
+    check(ioKmAfter > 400000 && ioKmAfter < 445000,
+          "Io still bound after 30 days", num(ioKmAfter));
+    NBodySimulator planetsOnly;
+    planetsOnly.initializeSolarSystem(Constants::J2000_JD, false);
+    check(planetsOnly.bodies().size() == 9,
+          "planets-only mode has 9 bodies");
+}
+
+void testCameraZoom() {
+    Camera camera;
+    camera.setDistanceAu(14.0);
+    camera.zoom(2.0);
+    check(near(camera.distanceAu(), 7.0, 1e-12), "zoom in halves distance");
+    camera.zoom(0.5);
+    check(near(camera.distanceAu(), 14.0, 1e-12), "zoom out restores");
+    camera.setDistanceAu(0.001);
+    check(camera.distanceAu() >= 0.0005,
+          "zoom clamps at moon-system scale");
 }
 
 void testValidation() {
@@ -231,6 +292,8 @@ int main() {
     testCircularTwoBodyPeriod();
     testSolarSystemConservation();
     testMercuryPeriod();
+    testMoons();
+    testCameraZoom();
     testValidation();
     testReverseTime();
     testDateConversion();
