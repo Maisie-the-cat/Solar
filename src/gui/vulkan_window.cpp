@@ -63,12 +63,30 @@ std::string VulkanWindow::deviceName() const {
 bool VulkanWindow::renderFrame(const Camera& camera,
                                const std::vector<RenderBody>& bodies,
                                const std::vector<RenderTrail>& trails,
-                               const std::string& capturePpmPath) {
+                               CaptureFrame* capture) {
     if (!renderer_ || !isExposed()) return false;
     const Vector3D lightPos =
         bodies.empty() ? Vector3D{} : bodies.front().scenePosAu;
-    return renderer_->drawFrame(camera, bodies, trails, lightPos,
-                                capturePpmPath);
+    return renderer_->drawFrame(camera, bodies, trails, lightPos, capture);
+}
+
+void VulkanWindow::setMsaaSamples(int samples) {
+    if (renderer_) renderer_->setMsaaSamples(samples);
+}
+int VulkanWindow::msaaSamples() const {
+    return renderer_ ? renderer_->msaaSamples() : 1;
+}
+int VulkanWindow::maxMsaaSamples() const {
+    return renderer_ ? renderer_->maxMsaaSamples() : 1;
+}
+bool VulkanWindow::rayTracingSupported() const {
+    return renderer_ && renderer_->rayTracingSupported();
+}
+bool VulkanWindow::rayTracingEnabled() const {
+    return renderer_ && renderer_->rayTracingEnabled();
+}
+void VulkanWindow::setRayTracingEnabled(bool enabled) {
+    if (renderer_) renderer_->setRayTracingEnabled(enabled);
 }
 
 void VulkanWindow::exposeEvent(QExposeEvent* event) {

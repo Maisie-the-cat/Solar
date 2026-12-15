@@ -42,9 +42,17 @@ public:
         // Automated visual verification: after this many frames,
         // capture a PPM to capturePath and quit. 0 = disabled.
         int captureAfterFrames = 0;
-        std::string capturePath;
+        std::string capturePath;  // .png or .ppm by extension
         double cameraDistanceAu = 14.0;
         std::string followBody;  // empty = orbit the Sun
+        int msaaSamples = 4;
+        bool rayTracing = false;
+        bool includeMoons = true;
+        // Automated video: record this many frames to an MP4
+        // (ffmpeg) and quit. 0 = disabled.
+        int recordFrames = 0;
+        int recordFps = 30;
+        std::string recordPath;
     };
 
     explicit MainWindow(const Options& options, QWidget* parent = nullptr);
@@ -57,6 +65,11 @@ protected:
 private slots:
     void onTick();
     void onReset();
+    void onZoomIn();
+    void onZoomOut();
+    void onZoomReset();
+    void onScreenshot();
+    void onToggleRecording();
 
 private:
     void buildScene(std::vector<RenderBody>& bodies,
@@ -64,6 +77,12 @@ private:
     void updateTrails();
     void updateLabels(bool force);
     std::string dateText() const;
+    void buildMenus();
+    double framingDistanceAu(int bodyIndex) const;
+    bool saveCaptureFrame(const struct CaptureFrame& frame,
+                          const std::string& path);
+    void startRecording(const std::string& outputPath);
+    bool finishRecording();
 
     Options options_;
     NBodySimulator simulator_;
@@ -75,7 +94,16 @@ private:
     QTimer* timer_ = nullptr;
     QElapsedTimer frameClock_;
     std::vector<std::deque<Vector3D>> trails_;  // scene AU, per body
-    double lastTrailSimDay_ = -1e30;
+    std::vector<double> lastTrailSimDay_;       // per body
+    bool showMoons_ = true;
+    bool showTrails_ = true;
+    std::string pendingScreenshotPath_;
+    bool recording_ = false;
+    std::string recordOutputPath_;
+    std::string recordFramesDir_;
+    int recordFrameCount_ = 0;
+    int recordFps_ = 30;
+    class QAction* recordAction_ = nullptr;
     double lastStatsRealSeconds_ = -1e30;
     long long frameCount_ = 0;
     bool dragging_ = false;

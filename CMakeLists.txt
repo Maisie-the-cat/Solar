@@ -15,8 +15,16 @@ project(SolarSystemSimulator VERSION 2.0.0 LANGUAGES CXX)
 
 option(WITH_QT_GUI "Build the Qt 6 GUI" ON)
 option(WITH_VULKAN "Build the Vulkan renderer (requires WITH_QT_GUI)" ON)
+option(WITH_METAL "Build the Apple Metal renderer backend (macOS only, UNVERIFIED)" OFF)
 option(BUILD_TESTS "Build the physics test suite" ON)
 option(ENABLE_SANITIZERS "Build with AddressSanitizer + UBSan" OFF)
+
+if(WITH_METAL AND NOT APPLE)
+    message(FATAL_ERROR
+        "WITH_METAL requires macOS (Apple Metal). The backend in "
+        "src/rendering/metal/ is UNVERIFIED: it was written without "
+        "an Apple SDK and has never been compiled or run.")
+endif()
 
 if(WITH_VULKAN AND NOT WITH_QT_GUI)
     message(FATAL_ERROR
@@ -32,6 +40,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 add_library(solar_core
+    src/data/moon_data.cpp
     src/data/planetary_data.cpp
     src/physics/nbody.cpp
     src/physics/planet.cpp
@@ -83,6 +92,21 @@ if(WITH_VULKAN)
     )
     target_compile_definitions(${PROJECT_NAME} PRIVATE WITH_VULKAN)
     target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Vulkan)
+endif()
+
+if(WITH_METAL)
+    # UNVERIFIED backend: compiled only on macOS at explicit
+    # request. Objective-C++ with ARC; links the system
+    # Metal/QuartzCore/Cocoa frameworks. Not yet selectable in
+    # the GUI (see src/rendering/metal/README-metal.md).
+    enable_language(OBJCXX)
+    target_sources(${PROJECT_NAME} PRIVATE
+        src/rendering/metal/metal_renderer.mm)
+    set_source_files_properties(src/rendering/metal/metal_renderer.mm
+        PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE WITH_METAL)
+    target_link_libraries(${PROJECT_NAME} PRIVATE
+        "-framework Metal" "-framework QuartzCore" "-framework Cocoa")
 endif()
 
 if(BUILD_TESTS)

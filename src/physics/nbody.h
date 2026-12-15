@@ -21,20 +21,26 @@
 // and the centre of mass sits at the origin, so the Sun moves
 // around the barycentre as it really does instead of being pinned.
 //
-// The default maximum internal step is 6 hours. Mercury, the
-// fastest planet (88-day period, e = 0.206), then gets ~350 steps
-// per orbit, which keeps its leapfrog energy error bounded and
-// tiny. advance() subdivides any requested interval accordingly,
-// in either time direction.
+// The default maximum internal step is 5 minutes. The fastest
+// moons (Naiad/Metis, period ~0.294 days) then get ~85 steps per
+// orbit and Mercury ~25,000; leapfrog energy error stays bounded.
+// advance() subdivides any requested interval accordingly, in
+// either time direction. With 71 bodies the pair loop is 2,485
+// interactions per step, so a simulated year is ~10^5 steps and
+// a few seconds of CPU; the GUI caps per-tick advance so the
+// frame rate, not the requested speed, is the limit at high
+// time scales.
 class NBodySimulator {
 public:
     static constexpr std::size_t MAX_BODIES = 1000;
-    static constexpr double DEFAULT_MAX_STEP_SECONDS = 6.0 * 3600.0;
+    static constexpr double DEFAULT_MAX_STEP_SECONDS = 300.0;
 
     NBodySimulator() = default;
 
-    // Build Sun + 8 planets at the given Julian Date epoch.
-    void initializeSolarSystem(double epochJulianDate);
+    // Build Sun + 8 planets + 62 moons at the given Julian Date
+    // epoch (moons can be omitted for planet-only runs).
+    void initializeSolarSystem(double epochJulianDate,
+                               bool includeMoons = true);
     // Build at the current date/time.
     void initializeSolarSystemNow();
 

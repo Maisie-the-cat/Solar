@@ -1,6 +1,7 @@
 // Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 #include "nbody.h"
 
+#include "../data/moon_data.h"
 #include "../data/planetary_data.h"
 #include "../utils/constants.h"
 
@@ -8,7 +9,8 @@
 #include <stdexcept>
 #include <utility>
 
-void NBodySimulator::initializeSolarSystem(double epochJulianDate) {
+void NBodySimulator::initializeSolarSystem(double epochJulianDate,
+                                           bool includeMoons) {
     if (!std::isfinite(epochJulianDate)) {
         throw std::invalid_argument("initializeSolarSystem: bad epoch");
     }
@@ -28,8 +30,70 @@ void NBodySimulator::initializeSolarSystem(double epochJulianDate) {
                 PlanetaryData::stateAt(data, epochJulianDate);
             body.position = state.position;
             body.velocity = state.velocity;
+            body.orbitalPeriodDays =
+                std::isfinite(data.orbital.meanLongitudeRate) &&
+                        data.orbital.meanLongitudeRate > 0.0
+                    ? 360.0 / (data.orbital.meanLongitudeRate / 36525.0)
+                    : 0.0;
+            body.semiMajorAxisKm =
+                data.orbital.semiMajorAxisAu * Constants::AU / 1000.0;
         }
         addBody(std::move(body));
+    }
+
+    if (includeMoons) {
+        // Moons are full N-body bodies. Each moon starts from its
+        // parent-relative mean elements; parent and moons are then
+        // distributed about the planet-system barycentre state
+        // above, so total momentum bookkeeping stays exact.
+        for (const MoonData& moon : MoonDataSet::all()) {
+            const Planet* parentPtr = find(moon.parent);
+            if (parentPtr == nullptr) continue;  // e.g. Charon/Pluto
+            const Planet parent = *parentPtr;
+            const StateVector rel = MoonDataSet::relativeStateAt(
+                moon, parent.mass, epochJulianDate);
+            Planet body;
+            body.name = moon.name;
+            body.parentName = moon.parent;
+            body.isMoon = true;
+            body.mass = moon.massKg;
+            body.radiusKm = moon.radiusKm;
+            auto linear = [](unsigned channel) {
+                return std::pow(static_cast<double>(channel) / 255.0, 2.2);
+            };
+            body.color = {linear((moon.colourRgb >> 16) & 0xff),
+                          linear((moon.colourRgb >> 8) & 0xff),
+                          linear(moon.colourRgb & 0xff)};
+            body.position = parent.position + rel.position;
+            body.velocity = parent.velocity + rel.velocity;
+            body.orbitalPeriodDays = moon.periodDays;
+            body.semiMajorAxisKm = moon.semiMajorAxisKm;
+            addBody(std::move(body));
+        }
+        // Shift each planet system so its barycentre sits on the
+        // element state: subtract the mass-weighted mean offset of
+        // (parent at 0, moons at their relative states).
+        for (Planet& parent : bodies_) {
+            if (parent.isMoon || parent.emissive) continue;
+            double totalMass = parent.mass;
+            Vector3D offsetPos, offsetVel;
+            for (const Planet& b : bodies_) {
+                if (!b.isMoon || b.parentName != parent.name) continue;
+                totalMass += b.mass;
+                offsetPos += (b.position - parent.position) * b.mass;
+                offsetVel += (b.velocity - parent.velocity) * b.mass;
+            }
+            if (totalMass <= parent.mass) continue;
+            offsetPos *= 1.0 / totalMass;
+            offsetVel *= 1.0 / totalMass;
+            parent.position -= offsetPos;
+            parent.velocity -= offsetVel;
+            for (Planet& b : bodies_) {
+                if (!b.isMoon || b.parentName != parent.name) continue;
+                b.position -= offsetPos;
+                b.velocity -= offsetVel;
+            }
+        }
     }
 
     // Shift to the barycentric frame: centre of mass at the origin,

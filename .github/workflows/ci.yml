@@ -66,7 +66,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qt6-base-dev libvulkan-dev mesa-vulkan-drivers \
-            libxcb-cursor0 xvfb
+            libxcb-cursor0 xvfb ffmpeg
 
       - name: Configure (Qt GUI + Vulkan)
         run: >
@@ -79,11 +79,28 @@ jobs:
       - name: Physics tests
         run: ./build/bin/physics_tests
 
-      - name: Render smoke test (lavapipe software Vulkan, capture frame)
+      - name: Render smoke test (lavapipe, MSAA, PNG capture)
         run: |
           xvfb-run -a -s "-screen 0 1400x900x24" \
             ./build/bin/SolarSystemSimulator \
-            --epoch 2026-12-15 --speed 20 --distance 6 \
-            --capture /tmp/frame.ppm --capture-frames 60
-          test -s /tmp/frame.ppm
-          head -c 2 /tmp/frame.ppm | grep -q P6
+            --epoch 2026-12-15 --speed 5 --distance 6 --msaa 4 \
+            --capture /tmp/frame.png --capture-frames 60
+          test -s /tmp/frame.png
+
+      - name: Ray-traced shadows smoke test (lavapipe ray query)
+        run: |
+          xvfb-run -a -s "-screen 0 1400x900x24" \
+            ./build/bin/SolarSystemSimulator \
+            --epoch 2026-12-15 --follow Jupiter --speed 0.5 \
+            --msaa 4 --ray-tracing \
+            --capture /tmp/jupiter-rt.png --capture-frames 60
+          test -s /tmp/jupiter-rt.png
+
+      - name: Video recording smoke test (ffmpeg MP4)
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            ./build/bin/SolarSystemSimulator \
+            --epoch 2026-12-15 --follow Saturn --speed 2 \
+            --record-video /tmp/saturn.mp4 --record-frames 30 \
+            --record-fps 30
+          test -s /tmp/saturn.mp4
