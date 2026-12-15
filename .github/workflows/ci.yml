@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Build (headless)
+  headless:
+    name: Headless build, tests, console smoke
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -21,7 +21,69 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Configure (headless, no Qt/Vulkan)
-        run: cmake -S . -B build -DWITH_QT_GUI=OFF -DWITH_VULKAN=OFF -DCMAKE_BUILD_TYPE=Release
+        run: >
+          cmake -S . -B build -DWITH_QT_GUI=OFF -DWITH_VULKAN=OFF
+          -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build --parallel
+
+      - name: Physics tests
+        run: ./build/bin/physics_tests
+
+      - name: Console simulation smoke test (1 year from J2000)
+        run: ./build/bin/SolarSystemSimulator --console --epoch 2000-01-01 --days 365.25
+
+  sanitizers:
+    name: ASan/UBSan tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure (sanitizers)
+        run: >
+          cmake -S . -B build -DWITH_QT_GUI=OFF -DWITH_VULKAN=OFF
+          -DENABLE_SANITIZERS=ON -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Physics tests under ASan/UBSan
+        run: ./build/bin/physics_tests
+
+  gui-vulkan:
+    name: Qt GUI + Vulkan renderer build and render smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Qt 6, Vulkan headers, Mesa lavapipe, Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qt6-base-dev libvulkan-dev mesa-vulkan-drivers \
+            libxcb-cursor0 xvfb
+
+      - name: Configure (Qt GUI + Vulkan)
+        run: >
+          cmake -S . -B build -DWITH_QT_GUI=ON -DWITH_VULKAN=ON
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Physics tests
+        run: ./build/bin/physics_tests
+
+      - name: Render smoke test (lavapipe software Vulkan, capture frame)
+        run: |
+          xvfb-run -a -s "-screen 0 1400x900x24" \
+            ./build/bin/SolarSystemSimulator \
+            --epoch 2026-12-15 --speed 20 --distance 6 \
+            --capture /tmp/frame.ppm --capture-frames 60
+          test -s /tmp/frame.ppm
+          head -c 2 /tmp/frame.ppm | grep -q P6

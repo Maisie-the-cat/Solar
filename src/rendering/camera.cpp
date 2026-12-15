@@ -1,219 +1,71 @@
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 #include "camera.h"
-#include <cmath>
+
+#include "../utils/constants.h"
+
 #include <algorithm>
+#include <cmath>
 
-Camera::Camera() {
-    reset();
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kMinDistanceAu = 0.02;
+constexpr double kMaxDistanceAu = 400.0;
+}  // namespace
+
+Vector3D Camera::toSceneAu(const Vector3D& eclipticMetres) {
+    const double inv = 1.0 / Constants::AU;
+    return {eclipticMetres.x * inv, eclipticMetres.z * inv,
+            -eclipticMetres.y * inv};
 }
 
-void Camera::reset() {
-    mode = CameraMode::TOP_DOWN;
-    position = Vector3D(0, 0, 100 * PlanetaryData::AU); // 100 AU above ecliptic
-    direction = Vector3D(0, 0, -1);
-    up = Vector3D(0, 1, 0);
-    right = Vector3D(1, 0, 0);
-    
-    targetPosition = Vector3D::zero();
-    targetVelocity = Vector3D::zero();
-    followDistance = 5 * PlanetaryData::AU;
-    followHeight = 2 * PlanetaryData::AU;
-    
-    yaw = -90.0; // Look along negative Z by default
-    pitch = 0.0;
-    
-    fov = 45.0; // degrees
-    aspectRatio = 16.0 / 9.0;
-    nearPlane = 0.1 * PlanetaryData::AU;
-    farPlane = 1000 * PlanetaryData::AU;
-    
-    topDownHeight = 100 * PlanetaryData::AU;
-    
-    updateVectors();
+void Camera::rotate(double deltaYawRad, double deltaPitchRad) {
+    if (mode_ == CameraMode::TopDown) return;
+    yawRad_ += deltaYawRad;
+    // Keep pitch off the poles so the up vector stays well defined.
+    pitchRad_ = std::clamp(pitchRad_ + deltaPitchRad,
+                           -kPi / 2 + 0.01, kPi / 2 - 0.01);
 }
 
-void Camera::update(double dt) {
-    switch (mode) {
-        case CameraMode::TOP_DOWN:
-            position = calculateTopDownPosition();
-            direction = Vector3D(0, 0, -1);
-            break;
-            
-        case CameraMode::FOLLOW:
-            position = calculateFollowPosition();
-            direction = (targetPosition - position).normalized();
-            break;
-            
-        case CameraMode::FREE:
-            // Free camera is controlled by user input
-            updateVectors();
-            break;
-            
-        case CameraMode::FIRST_PERSON:
-            // First-person view from target
-            position = targetPosition + Vector3D(0, 0, 10 * PlanetaryData::AU);
-            direction = (targetPosition - position).normalized();
-            break;
+void Camera::zoom(double factor) {
+    if (!(factor > 0.0) || !std::isfinite(factor)) return;
+    setDistanceAu(distanceAu_ / factor);
+}
+
+void Camera::setDistanceAu(double distance) {
+    if (!std::isfinite(distance)) return;
+    distanceAu_ = std::clamp(distance, kMinDistanceAu, kMaxDistanceAu);
+}
+
+void Camera::setYawPitch(double yawRad, double pitchRad) {
+    yawRad_ = yawRad;
+    pitchRad_ = std::clamp(pitchRad, -kPi / 2 + 0.01, kPi / 2 - 0.01);
+}
+
+Vector3D Camera::positionAu() const {
+    if (mode_ == CameraMode::TopDown) {
+        return target_ + Vector3D{0, distanceAu_, 0};
     }
-    
-    // Ensure up vector is perpendicular to direction
-    Vector3D newRight = direction.cross(up).normalized();
-    up = newRight.cross(direction).normalized();
+    const double cp = std::cos(pitchRad_);
+    return target_ + Vector3D{distanceAu_ * cp * std::sin(yawRad_),
+                              distanceAu_ * std::sin(pitchRad_),
+                              distanceAu_ * cp * std::cos(yawRad_)};
 }
 
-void Camera::setMode(CameraMode newMode) {
-    mode = newMode;
-    update(0); // Update immediately
+Matrix4x4 Camera::viewMatrix() const {
+    // In top-down mode the view direction is -Y, so "up" on screen
+    // is ecliptic +y, which is scene -Z; that puts ecliptic +x to
+    // the right and orbits counter-clockwise on screen.
+    const Vector3D up = (mode_ == CameraMode::TopDown)
+                            ? Vector3D{0, 0, -1}
+                            : Vector3D{0, 1, 0};
+    return Matrix4x4::lookAt(positionAu(), target_, up);
 }
 
-CameraMode Camera::getMode() const {
-    return mode;
-}
-
-void Camera::setTarget(const Vector3D& newTargetPosition, const Vector3D& newTargetVelocity) {
-    targetPosition = newTargetPosition;
-    targetVelocity = newTargetVelocity;
-}
-
-Matrix4x4 Camera::getViewMatrix() const {
-    return Matrix4x4::lookAt(position, position + direction, up);
-}
-
-Matrix4x4 Camera::getProjectionMatrix() const {
-    return Matrix4x4::perspective(
-        fov * M_PI / 180.0, // Convert to radians
-        aspectRatio,
-        nearPlane,
-        farPlane
-    );
-}
-
-Matrix4x4 Camera::getViewProjectionMatrix() const {
-    return getProjectionMatrix() * getViewMatrix();
-}
-
-Vector3D Camera::getPosition() const {
-    return position;
-}
-
-Vector3D Camera::getDirection() const {
-    return direction;
-}
-
-Vector3D Camera::getUp() const {
-    return up;
-}
-
-void Camera::setPosition(const Vector3D& newPosition) {
-    position = newPosition;
-}
-
-void Camera::setDirection(const Vector3D& newDirection) {
-    direction = newDirection.normalized();
-}
-
-void Camera::setUp(const Vector3D& newUp) {
-    up = newUp.normalized();
-}
-
-void Camera::setFov(double newFov) {
-    fov = std::clamp(newFov, 1.0, 120.0);
-}
-
-void Camera::setAspectRatio(double newAspect) {
-    aspectRatio = newAspect;
-}
-
-void Camera::setClippingPlanes(double near, double far) {
-    nearPlane = near;
-    farPlane = far;
-}
-
-void Camera::moveForward(double amount) {
-    position += direction * amount;
-}
-
-void Camera::moveBackward(double amount) {
-    position -= direction * amount;
-}
-
-void Camera::moveLeft(double amount) {
-    position -= right * amount;
-}
-
-void Camera::moveRight(double amount) {
-    position += right * amount;
-}
-
-void Camera::moveUp(double amount) {
-    position += up * amount;
-}
-
-void Camera::moveDown(double amount) {
-    position -= up * amount;
-}
-
-void Camera::rotateYaw(double angle) {
-    yaw += angle;
-    updateVectors();
-}
-
-void Camera::rotatePitch(double angle) {
-    pitch += angle;
-    // Clamp pitch to avoid flipping
-    pitch = std::clamp(pitch, -89.0, 89.0);
-    updateVectors();
-}
-
-void Camera::setYaw(double newYaw) {
-    yaw = newYaw;
-    updateVectors();
-}
-
-void Camera::setPitch(double newPitch) {
-    pitch = std::clamp(newPitch, -89.0, 89.0);
-    updateVectors();
-}
-
-double Camera::getYaw() const {
-    return yaw;
-}
-
-double Camera::getPitch() const {
-    return pitch;
-}
-
-void Camera::setFollowDistance(double distance) {
-    followDistance = distance;
-}
-
-void Camera::setTopDownHeight(double height) {
-    topDownHeight = height;
-}
-
-void Camera::updateVectors() {
-    // Calculate new direction based on yaw and pitch
-    direction.x = cos(yaw * M_PI / 180.0) * cos(pitch * M_PI / 180.0);
-    direction.y = sin(pitch * M_PI / 180.0);
-    direction.z = sin(yaw * M_PI / 180.0) * cos(pitch * M_PI / 180.0);
-    direction = direction.normalized();
-    
-    // Recalculate right and up vectors
-    right = direction.cross(Vector3D(0, 1, 0)).normalized();
-    up = right.cross(direction).normalized();
-}
-
-Vector3D Camera::calculateFollowPosition() const {
-    // Position camera behind and above the target
-    Vector3D offset = direction * (-followDistance);
-    offset.y += followHeight;
-    return targetPosition + offset;
-}
-
-Vector3D Camera::calculateTopDownPosition() const {
-    // Find the center of the solar system (approximately the Sun's position)
-    // For simplicity, we'll use the target position or origin
-    Vector3D center = (targetPosition.magnitude() > 1e6) ? targetPosition : Vector3D::zero();
-    
-    // Position camera above the center
-    return center + Vector3D(0, topDownHeight, 0);
+Matrix4x4 Camera::projectionMatrix() const {
+    // Near plane scales with distance so close follow views are not
+    // clipped and far views keep depth precision. Far plane covers
+    // Neptune's orbit (30 AU) from any allowed camera distance.
+    const double nearPlane = std::max(0.0005, distanceAu_ * 0.01);
+    const double farPlane = distanceAu_ + 200.0;
+    return Matrix4x4::perspectiveVulkan(fovDeg_, aspect_, nearPlane, farPlane);
 }
