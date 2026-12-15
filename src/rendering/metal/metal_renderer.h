@@ -41,9 +41,8 @@ public:
         // Requested MSAA sample count (1, 2, 4 or 8). Clamped
         // down to the highest count the device supports for
         // colour+depth textures; sampleCount() reports the
-        // result. 1 disables MSAA. The Vulkan backend currently
-        // renders without MSAA, so 4 here is a (small) visual
-        // difference, not a mirror.
+        // result. 1 disables MSAA. Mirrors the Vulkan backend's
+        // MSAA option (default 4x, clamped to device support).
         std::uint32_t sampleCount = 4;
     };
 

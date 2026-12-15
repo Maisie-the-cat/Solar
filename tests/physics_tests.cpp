@@ -13,7 +13,9 @@
 
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace {
 int failures = 0;
@@ -30,6 +32,21 @@ bool near(double value, double expected, double relTol) {
 }
 
 std::string num(double v) { return std::to_string(v); }
+
+// Look up a body that must exist. check() only records a failure
+// and returns, so dereferencing find()'s result after a check
+// would be a null dereference if the body were missing
+// (SonarCloud cpp:S2259). Throw instead; main() catches and
+// reports it as a test failure.
+const Planet& requireBody(const NBodySimulator& sim,
+                          std::string_view name) {
+    const Planet* body = sim.find(std::string(name));
+    if (body == nullptr) {
+        throw std::runtime_error("body not found: " +
+                                 std::string(name));
+    }
+    return *body;
+}
 
 void testEarthSolarGravity() {
     Planet sun{"Sun", {0, 0, 0}, {0, 0, 0}, Constants::SOLAR_MASS,
@@ -121,8 +138,7 @@ void testSolarSystemConservation() {
     check(p0 < 1e18, "barycentric total momentum ~ 0", num(p0));
     const double e0 = sim.totalEnergy();
     const Vector3D l0 = sim.totalAngularMomentum();
-    const Planet* earth0 = sim.find("Earth");
-    const Vector3D earthStart = earth0->position;
+    const Vector3D earthStart = requireBody(sim, "Earth").position;
     sim.advance(Constants::SECONDS_PER_JULIAN_YEAR);
     const double e1 = sim.totalEnergy();
     check(std::abs((e1 - e0) / e0) < 1e-7,
@@ -131,15 +147,15 @@ void testSolarSystemConservation() {
     const Vector3D l1 = sim.totalAngularMomentum();
     check((l1 - l0).magnitude() / l0.magnitude() < 1e-9,
           "angular momentum conserved over 1 year");
-    const Planet* earth1 = sim.find("Earth");
     const double earthDrift =
-        (earth1->position - earthStart).magnitude() / Constants::AU;
+        (requireBody(sim, "Earth").position - earthStart).magnitude() /
+        Constants::AU;
     check(earthDrift < 0.05,
           "Earth back near start after 1 Julian year",
           num(earthDrift) + " AU");
-    const Planet* mercury = sim.find("Mercury");
     const double mercuryAu =
-        (mercury->position - sim.bodies()[0].position).magnitude() /
+        (requireBody(sim, "Mercury").position -
+         sim.bodies()[0].position).magnitude() /
         Constants::AU;
     check(mercuryAu > 0.30 && mercuryAu < 0.47,
           "Mercury still in its orbit after 1 year", num(mercuryAu));
@@ -163,25 +179,25 @@ void testMoons() {
     check(MoonDataSet::all().size() == 62, "62 moons with reliable data");
     NBodySimulator sim;
     sim.initializeSolarSystem(Constants::J2000_JD);
-    const Planet* luna = sim.find("Luna");
-    const Planet* earth = sim.find("Earth");
-    check(luna != nullptr && luna->isMoon && luna->parentName == "Earth",
+    const Planet& luna = requireBody(sim, "Luna");
+    const Planet& earth = requireBody(sim, "Earth");
+    check(luna.isMoon && luna.parentName == "Earth",
           "Luna present as Earth moon");
-    const double lunaKm = luna->distanceTo(*earth) / 1000.0;
+    const double lunaKm = luna.distanceTo(earth) / 1000.0;
     check(lunaKm > 350000 && lunaKm < 410000,
           "Luna distance ~384,400 km", num(lunaKm));
-    const Planet* io = sim.find("Io");
-    const Planet* jupiter = sim.find("Jupiter");
-    const double ioKm = io->distanceTo(*jupiter) / 1000.0;
+    const double ioKm =
+        requireBody(sim, "Io").distanceTo(requireBody(sim, "Jupiter")) /
+        1000.0;
     check(ioKm > 400000 && ioKm < 445000, "Io distance ~421,800 km",
           num(ioKm));
     // Triton is retrograde: its orbital angular momentum about
     // Neptune points against Neptune's heliocentric angular
     // momentum (dominated by the ecliptic-north component).
-    const Planet* triton = sim.find("Triton");
-    const Planet* neptune = sim.find("Neptune");
-    const Vector3D relPos = triton->position - neptune->position;
-    const Vector3D relVel = triton->velocity - neptune->velocity;
+    const Planet& triton = requireBody(sim, "Triton");
+    const Planet& neptune = requireBody(sim, "Neptune");
+    const Vector3D relPos = triton.position - neptune.position;
+    const Vector3D relVel = triton.velocity - neptune.velocity;
     check(relPos.cross(relVel).z < 0,
           "Triton orbits retrograde");
     // Fast moons stay bound and energy is conserved over 30 days
@@ -193,11 +209,11 @@ void testMoons() {
           "energy conserved with moons over 30 days",
           num((e1 - e0) / e0));
     const double phobosKm =
-        sim.find("Phobos")->distanceTo(*sim.find("Mars")) / 1000.0;
+        requireBody(sim, "Phobos").distanceTo(requireBody(sim, "Mars")) / 1000.0;
     check(phobosKm > 8500 && phobosKm < 10300,
           "Phobos still bound after 30 days", num(phobosKm));
     const double ioKmAfter =
-        sim.find("Io")->distanceTo(*sim.find("Jupiter")) / 1000.0;
+        requireBody(sim, "Io").distanceTo(requireBody(sim, "Jupiter")) / 1000.0;
     check(ioKmAfter > 400000 && ioKmAfter < 445000,
           "Io still bound after 30 days", num(ioKmAfter));
     NBodySimulator planetsOnly;
@@ -245,11 +261,11 @@ void testValidation() {
 void testReverseTime() {
     NBodySimulator sim;
     sim.initializeSolarSystem(Constants::J2000_JD);
-    const Vector3D start = sim.find("Mars")->position;
+    const Vector3D start = requireBody(sim, "Mars").position;
     sim.advance(90 * Constants::SECONDS_PER_DAY);
     sim.advance(-90 * Constants::SECONDS_PER_DAY);
     const double drift =
-        (sim.find("Mars")->position - start).magnitude() / 1000.0;
+        (requireBody(sim, "Mars").position - start).magnitude() / 1000.0;
     check(drift < 1.0, "leapfrog time-reversible over 90 days",
           "drift " + num(drift) + " km");
 }
@@ -285,6 +301,7 @@ void testProjection() {
 }  // namespace
 
 int main() {
+  try {
     testEarthSolarGravity();
     testPerifocalVelocityTangential();
     testEarthStateJ2000();
@@ -298,6 +315,10 @@ int main() {
     testReverseTime();
     testDateConversion();
     testProjection();
+  } catch (const std::exception& e) {
+    std::cout << "FAIL  unexpected exception: " << e.what() << '\n';
+    ++failures;
+  }
     std::cout << (failures == 0 ? "ALL TESTS PASSED\n" : "FAILURES PRESENT\n");
     return failures == 0 ? 0 : 1;
 }
