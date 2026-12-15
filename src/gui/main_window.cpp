@@ -1,364 +1,345 @@
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 #include "main_window.h"
-#include "control_panel.h"
+
 #include "../data/planetary_data.h"
-#include <QVBoxLayout>
+#include "../rendering/scene.h"
+#ifdef WITH_VULKAN
+#include "../rendering/vulkan_renderer.h"
+#endif
+#include "../utils/constants.h"
+#include "control_panel.h"
+#ifdef WITH_VULKAN
+#include "vulkan_window.h"
+#endif
+
+#include <QApplication>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMouseEvent>
-#include <QWheelEvent>
 #include <QTimer>
-#include <QElapsedTimer>
-#include <QMessageBox>
-#include <iostream>
+#include <QWheelEvent>
+#include <QWidget>
 
-MainWindow::MainWindow(QWidget* parent) 
-    : QMainWindow(parent), isRunning(false), isPaused(false), timeScale(1.0) {
-    
-    // Initialize input state
-    for (int i = 0; i < 256; ++i) keys[i] = false;
-    for (int i = 0; i < 3; ++i) mouseButtons[i] = false;
-    lastMouseX = 0;
-    lastMouseY = 0;
-    
-    // Initialize components
-    simulator = std::make_unique<NBodySimulator>();
-    camera = std::make_unique<Camera>();
-    
-    // Initialize UI
-    initializeUI();
-    
-    // Initialize simulation
-    initializeSimulation();
-    
-    // Set window properties
-    setWindowTitle("Solar System Simulator - NASA Data");
-    resize(1280, 720);
-    
-    // Start simulation
-    startSimulation();
+#include <cmath>
+#include <cstdio>
+
+namespace {
+constexpr std::size_t kMaxTrailPoints = 720;
+constexpr double kTrailIntervalDays = 1.0;
+// Ring axial tilts (degrees, display only): Saturn 26.7, Uranus 97.8.
+double ringTiltFor(const std::string& name) {
+    if (name == "Saturn") return 26.7;
+    if (name == "Uranus") return 97.8;
+    return 0.0;
 }
+}  // namespace
 
-MainWindow::~MainWindow() {
-    stopSimulation();
-}
+MainWindow::MainWindow(const Options& options, QWidget* parent)
+    : QMainWindow(parent), options_(options) {
+    setWindowTitle(tr("Solar System Simulator"));
+    resize(1280, 800);
 
-void MainWindow::initializeUI() {
-    // Create central widget
-    QWidget* centralWidget = new QWidget(this);
-    setCentralWidget(centralWidget);
-    
-    // Create main layout
-    QHBoxLayout* mainLayout = new QHBoxLayout(centralWidget);
-    mainLayout->setContentsMargins(0, 0, 0, 0);
-    mainLayout->setSpacing(0);
-    
-    // Create control panel
-    controlPanel = new ControlPanel(this);
-    controlPanel->setFixedWidth(250);
-    
-    // Create Vulkan widget (placeholder for now)
-    vulkanWidget = new QWidget(this);
-    vulkanWidget->setStyleSheet("background-color: black;");
-    
-    // Add widgets to layout
-    mainLayout->addWidget(controlPanel);
-    mainLayout->addWidget(vulkanWidget, 1); // Vulkan widget takes remaining space
-    
-    // Connect control panel signals
-    connect(controlPanel, &ControlPanel::playPauseToggled, this, &MainWindow::onPlayPauseToggled);
-    connect(controlPanel, &ControlPanel::resetClicked, this, &MainWindow::onResetClicked);
-    connect(controlPanel, &ControlPanel::timeScaleChanged, this, &MainWindow::onTimeScaleChanged);
-    connect(controlPanel, &ControlPanel::cameraModeChanged, this, &MainWindow::onCameraModeChanged);
-    connect(controlPanel, &ControlPanel::planetSelected, this, &MainWindow::onPlanetSelected);
-    connect(controlPanel, &ControlPanel::simulationSpeedChanged, this, &MainWindow::onSimulationSpeedChanged);
-    
-    // Create simulation timer
-    simulationTimer = new QTimer(this);
-    connect(simulationTimer, &QTimer::timeout, this, &MainWindow::simulationTimerTimeout);
-    
-    // Start frame timer
-    frameTimer.start();
-}
+    const double epoch = options_.epochJulianDate > 0.0
+                             ? options_.epochJulianDate
+                             : PlanetaryData::julianDateNow();
+    simulator_.initializeSolarSystem(epoch);
+    trails_.assign(simulator_.bodies().size(), {});
+    camera_.setDistanceAu(options_.cameraDistanceAu);
 
-void MainWindow::initializeSimulation() {
-    try {
-        // Initialize with NASA data
-        simulator->initializeSolarSystem();
-        
-        // Set initial camera mode
-        camera->setMode(CameraMode::TOP_DOWN);
-        
-        // Update control panel with planet list
-        const auto& planetNames = PlanetaryData::getPlanetNames();
-        controlPanel->setPlanetList(planetNames);
-        
-        // Set initial planet selection
-        if (!planetNames.empty()) {
-            controlPanel->setSelectedPlanet(0); // Earth
-        }
-        
-        std::cout << "Simulation initialized with NASA planetary data" << std::endl;
-        
-    } catch (const std::exception& e) {
-        QMessageBox::critical(this, "Initialization Error", 
-                            QString("Failed to initialize simulation: ") + e.what());
-    }
-}
+    auto* central = new QWidget(this);
+    auto* layout = new QHBoxLayout(central);
+    layout->setContentsMargins(0, 0, 0, 0);
 
-void MainWindow::startSimulation() {
-    if (!isRunning) {
-        simulationTimer->start(16); // ~60 FPS
-        isRunning = true;
-        std::cout << "Simulation started" << std::endl;
+    std::string vulkanError;
+#ifdef WITH_VULKAN
+    vulkanWindow_ = new VulkanWindow();
+    vulkanError = vulkanWindow_->initialise(options_.validationLayers);
+#else
+    vulkanError = "This build was configured without Vulkan "
+                  "(-DWITH_VULKAN=OFF).";
+#endif
+    if (vulkanError.empty()) {
+#ifdef WITH_VULKAN
+        vulkanContainer_ = QWidget::createWindowContainer(vulkanWindow_,
+                                                          central);
+#endif
+        vulkanContainer_->setMinimumSize(480, 360);
+        vulkanContainer_->setFocusPolicy(Qt::StrongFocus);
+        vulkanContainer_->installEventFilter(this);
+        layout->addWidget(vulkanContainer_, 1);
+    } else {
+        // Honest failure surface: explain, do not fake a renderer.
+        errorLabel_ = new QLabel(
+            tr("Vulkan rendering is unavailable on this machine.\n\n%1\n\n"
+               "The physics core is unaffected; run with --console "
+               "for the text simulation.")
+                .arg(QString::fromStdString(vulkanError)),
+            central);
+        errorLabel_->setWordWrap(true);
+        errorLabel_->setAlignment(Qt::AlignCenter);
+        layout->addWidget(errorLabel_, 1);
     }
-}
 
-void MainWindow::stopSimulation() {
-    if (isRunning) {
-        simulationTimer->stop();
-        isRunning = false;
-        std::cout << "Simulation stopped" << std::endl;
+    panel_ = new ControlPanel(central);
+    std::vector<std::string> names;
+    for (const Planet& b : simulator_.bodies()) names.push_back(b.name);
+    panel_->setBodyNames(names);
+    if (!vulkanError.empty()) {
+        panel_->setDeviceText("Renderer: unavailable");
+    } else {
+#ifdef WITH_VULKAN
+        panel_->setDeviceText("Renderer: Vulkan on " +
+                              vulkanWindow_->deviceName());
+#endif
     }
-}
-
-void MainWindow::updateSimulation() {
-    if (isPaused) return;
-    
-    // Get time since last frame
-    qint64 elapsed = frameTimer.nsecsElapsed() / 1000000.0; // Convert to milliseconds
-    frameTimer.restart();
-    double dt = elapsed / 1000.0; // Convert to seconds
-    
-    // Update simulation
-    simulator->update(dt);
-    
-    // Handle camera input
-    handleCameraInput(dt);
-    
-    // Update camera
-    updateCamera(dt);
-    
-    // Update UI statistics
-    updateSimulationStats();
-}
-
-void MainWindow::renderFrame() {
-    // This would render the current frame using Vulkan
-    // For now, we'll just update the display
-    
-    // In a real implementation, this would:
-    // 1. Update uniform buffers with camera and planet data
-    // 2. Submit draw commands to Vulkan
-    // 3. Present the frame
-    
-    // For now, we'll just force a repaint
-    vulkanWidget->update();
-}
-
-void MainWindow::simulationTimerTimeout() {
-    updateSimulation();
-    renderFrame();
-}
-
-void MainWindow::handleCameraInput(double dt) {
-    if (camera->getMode() != CameraMode::FREE) return;
-    
-    // Movement speed
-    double moveSpeed = 100000000.0 * dt; // 10 million meters per second (adjustable)
-    double rotateSpeed = 2.0 * dt; // degrees per millisecond
-    
-    // Handle keyboard movement
-    if (keys['W'] || keys['w']) {
-        camera->moveForward(moveSpeed);
-    }
-    if (keys['S'] || keys['s']) {
-        camera->moveBackward(moveSpeed);
-    }
-    if (keys['A'] || keys['a']) {
-        camera->moveLeft(moveSpeed);
-    }
-    if (keys['D'] || keys['d']) {
-        camera->moveRight(moveSpeed);
-    }
-    if (keys['Q'] || keys['q']) {
-        camera->moveDown(moveSpeed);
-    }
-    if (keys['E'] || keys['e']) {
-        camera->moveUp(moveSpeed);
-    }
-    
-    // Handle mouse rotation
-    if (mouseButtons[0]) { // Left mouse button
-        int dx = lastMouseX - width() / 2;
-        int dy = lastMouseY - height() / 2;
-        
-        camera->rotateYaw(-dx * rotateSpeed);
-        camera->rotatePitch(-dy * rotateSpeed);
-        
-        // Reset mouse to center (would need to be implemented properly)
-        // This is a simplified version
-    }
-}
-
-void MainWindow::updateCamera(double dt) {
-    // Update camera based on current mode
-    if (camera->getMode() == CameraMode::FOLLOW) {
-        // Get the selected planet
-        const auto& planetNames = PlanetaryData::getPlanetNames();
-        int selectedIndex = controlPanel->getSelectedPlanetIndex();
-        
-        if (selectedIndex >= 0 && selectedIndex < static_cast<int>(planetNames.size())) {
-            Planet* planet = simulator->getPlanet(planetNames[selectedIndex]);
-            if (planet) {
-                camera->setTarget(planet->position, planet->velocity);
+    panel_->setPlaying(!options_.startPaused);
+    if (!options_.followBody.empty()) {
+        for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+            if (names[i] == options_.followBody) {
+                panel_->setSelectedBody(i);
+                panel_->setCameraModeIndex(1);  // Follow body
+                camera_.setMode(CameraMode::Follow);
+                const Planet& b = simulator_.bodies()[i];
+                if (options_.cameraDistanceAu >= 14.0) {
+                    camera_.setDistanceAu(
+                        std::max(0.05, visualRadiusAu(b.radiusKm,
+                                                      b.emissive) * 12.0));
+                }
             }
         }
     }
-    
-    camera->update(dt);
+    layout->addWidget(panel_);
+    setCentralWidget(central);
+
+    connect(panel_, &ControlPanel::resetClicked, this,
+            &MainWindow::onReset);
+    connect(panel_, &ControlPanel::cameraModeChanged, this,
+            [this](int index) {
+                camera_.setMode(index == 1   ? CameraMode::Follow
+                                : index == 2 ? CameraMode::TopDown
+                                             : CameraMode::Orbit);
+                if (index == 1) {
+                    const int body = panel_->selectedBodyIndex();
+                    if (body >= 0 &&
+                        body < static_cast<int>(simulator_.bodies().size())) {
+                        const Planet& b = simulator_.bodies()[body];
+                        camera_.setDistanceAu(
+                            std::max(0.05, visualRadiusAu(
+                                               b.radiusKm, b.emissive) *
+                                               12.0));
+                    }
+                }
+            });
+    connect(panel_, &ControlPanel::bodySelected, this, [this](int) {
+        updateLabels(true);
+    });
+
+    updateTrails();
+    updateLabels(true);
+
+    timer_ = new QTimer(this);
+    timer_->setInterval(16);  // ~60 fps target
+    connect(timer_, &QTimer::timeout, this, &MainWindow::onTick);
+    frameClock_.start();
+    timer_->start();
 }
 
-void MainWindow::updateSimulationStats() {
-    // Update simulation statistics in the control panel
-    double totalEnergy = simulator->calculateTotalEnergy();
-    Vector3D totalMomentum = simulator->calculateTotalMomentum();
-    
-    controlPanel->setSimulationTime(frameTimer.nsecsElapsed() / 1000000000.0);
-    controlPanel->setTotalEnergy(totalEnergy);
-    controlPanel->setTotalMomentum(totalMomentum.magnitude());
-    
-    // Update planet positions
-    const auto& planets = simulator->getPlanets();
-    for (size_t i = 0; i < planets.size(); ++i) {
-        if (i < controlPanel->getPlanetCount()) {
-            controlPanel->setPlanetPosition(i, planets[i]->position);
+MainWindow::~MainWindow() = default;
+
+std::string MainWindow::dateText() const {
+    int year, month, day;
+    double hour;
+    PlanetaryData::calendarFromJulian(simulator_.currentJulianDate(),
+                                      year, month, day, hour);
+    const int hh = static_cast<int>(hour);
+    const int mm = static_cast<int>((hour - hh) * 60.0);
+    char buffer[160];
+    std::snprintf(buffer, sizeof(buffer),
+                  "Date (UTC): %04d-%02d-%02d %02d:%02d\n"
+                  "Elapsed: %.2f days since epoch",
+                  year, month, day, hh, mm,
+                  simulator_.elapsedSeconds() / Constants::SECONDS_PER_DAY);
+    return buffer;
+}
+
+void MainWindow::updateTrails() {
+    const double simDay =
+        simulator_.elapsedSeconds() / Constants::SECONDS_PER_DAY;
+    if (std::abs(simDay - lastTrailSimDay_) < kTrailIntervalDays &&
+        lastTrailSimDay_ > -1e29) {
+        return;
+    }
+    lastTrailSimDay_ = simDay;
+    const auto& bodies = simulator_.bodies();
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        trails_[i].push_back(Camera::toSceneAu(bodies[i].position));
+        while (trails_[i].size() > kMaxTrailPoints) trails_[i].pop_front();
+    }
+}
+
+void MainWindow::buildScene(std::vector<RenderBody>& bodies,
+                            std::vector<RenderTrail>& trails) {
+    bodies.clear();
+    trails.clear();
+    const auto& simBodies = simulator_.bodies();
+    for (std::size_t i = 0; i < simBodies.size(); ++i) {
+        const Planet& b = simBodies[i];
+        RenderBody rb;
+        rb.scenePosAu = Camera::toSceneAu(b.position);
+        rb.visualRadiusAu =
+            visualRadiusAu(b.radiusKm, b.emissive);
+        rb.color = b.color;
+        rb.emissive = b.emissive;
+        rb.hasRings = b.hasRings;
+        rb.ringTiltDegrees = ringTiltFor(b.name);
+        rb.ringOpacity = (b.name == "Uranus") ? 0.35 : 0.85;
+        bodies.push_back(rb);
+
+        if (!b.emissive && trails_[i].size() >= 2) {
+            RenderTrail trail;
+            trail.pointsAu.assign(trails_[i].begin(), trails_[i].end());
+            trail.color = b.color;
+            trails.push_back(std::move(trail));
         }
     }
+}
+
+void MainWindow::updateLabels(bool force) {
+    const double realSeconds = frameClock_.elapsed() / 1000.0;
+    if (!force && realSeconds - lastStatsRealSeconds_ < 0.25) return;
+    lastStatsRealSeconds_ = realSeconds;
+
+    panel_->setDateText(dateText());
+    char buffer[256];
+    std::snprintf(buffer, sizeof(buffer),
+                  "Total energy: %.6e J\nTotal momentum: %.3e kg m/s",
+                  simulator_.totalEnergy(),
+                  simulator_.totalMomentum().magnitude());
+    panel_->setStatsText(buffer);
+
+    const int index = panel_->selectedBodyIndex();
+    if (index >= 0 &&
+        index < static_cast<int>(simulator_.bodies().size())) {
+        const Planet& b = simulator_.bodies()[index];
+        const Planet& sun = simulator_.bodies().front();
+        const double distAu =
+            (b.position - sun.position).magnitude() / Constants::AU;
+        const double speedKmS = b.velocity.magnitude() / 1000.0;
+        std::snprintf(buffer, sizeof(buffer),
+                      "%s\nDistance from Sun: %.4f AU\n"
+                      "Orbital speed: %.2f km/s\n"
+                      "Mass: %.4e kg\nMean radius: %.0f km",
+                      b.name.c_str(), distAu, speedKmS, b.mass, b.radiusKm);
+        panel_->setBodyInfoText(buffer);
+    }
+}
+
+void MainWindow::onTick() {
+    const double realDt = frameClock_.restart() / 1000.0;
+    if (panel_->isPlaying()) {
+        const double simDays = realDt * panel_->daysPerSecond();
+        // Cap one tick at 30 simulated days so a stalled frame
+        // cannot trigger a huge catch-up burst.
+        const double capped = std::min(simDays, 30.0);
+        simulator_.advance(capped * Constants::SECONDS_PER_DAY);
+        updateTrails();
+    }
+
+    // Camera target follows the selected body in Follow mode; in
+    // Orbit/TopDown it stays on the Sun (near the barycentre).
+    const auto& bodies = simulator_.bodies();
+    int targetIndex = 0;
+    if (camera_.mode() == CameraMode::Follow) {
+        targetIndex = std::max(0, panel_->selectedBodyIndex());
+    }
+    if (targetIndex < static_cast<int>(bodies.size())) {
+        camera_.setTargetAu(
+            Camera::toSceneAu(bodies[targetIndex].position));
+    }
+    if (vulkanContainer_ != nullptr && vulkanContainer_->height() > 0) {
+        camera_.setAspectRatio(
+            static_cast<double>(vulkanContainer_->width()) /
+            static_cast<double>(vulkanContainer_->height()));
+    }
+
+    std::vector<RenderBody> renderBodies;
+    std::vector<RenderTrail> renderTrails;
+    buildScene(renderBodies, renderTrails);
+
+    ++frameCount_;
+    std::string capturePath;
+    if (options_.captureAfterFrames > 0 &&
+        frameCount_ >= options_.captureAfterFrames) {
+        capturePath = options_.capturePath;
+    }
+    try {
+#ifdef WITH_VULKAN
+        if (vulkanWindow_ != nullptr) {
+            vulkanWindow_->renderFrame(camera_, renderBodies, renderTrails,
+                                       capturePath);
+        } else if (!capturePath.empty()) {
+            throw std::runtime_error("capture requested but Vulkan "
+                                     "renderer is unavailable");
+        }
+#else
+        if (!capturePath.empty()) {
+            throw std::runtime_error("capture requested but this build "
+                                     "has no Vulkan renderer");
+        }
+#endif
+    } catch (const std::exception& e) {
+        timer_->stop();
+        panel_->setDeviceText(std::string("Renderer error: ") + e.what());
+        if (!capturePath.empty()) QApplication::exit(2);
+        return;
+    }
+    updateLabels(false);
+
+    if (!capturePath.empty()) {
+        QApplication::quit();
+    }
+}
+
+void MainWindow::onReset() {
+    simulator_.reset();
+    for (auto& trail : trails_) trail.clear();
+    lastTrailSimDay_ = -1e30;
+    updateTrails();
+    updateLabels(true);
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == vulkanContainer_) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            if (mouse->button() == Qt::LeftButton) {
+                dragging_ = true;
+                lastMousePos_ = mouse->pos();
+            }
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            dragging_ = false;
+        } else if (event->type() == QEvent::MouseMove && dragging_) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            const QPoint delta = mouse->pos() - lastMousePos_;
+            lastMousePos_ = mouse->pos();
+            camera_.rotate(-delta.x() * 0.005, delta.y() * 0.005);
+        } else if (event->type() == QEvent::Wheel) {
+            auto* wheel = static_cast<QWheelEvent*>(event);
+            const double steps = wheel->angleDelta().y() / 120.0;
+            camera_.zoom(std::pow(1.15, steps));
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::keyPressEvent(QKeyEvent* event) {
-    if (event->key() < 256) {
-        keys[event->key()] = true;
+    if (event->key() == Qt::Key_Space) {
+        panel_->setPlaying(!panel_->isPlaying());
+    } else if (event->key() == Qt::Key_R) {
+        onReset();
+    } else {
+        QMainWindow::keyPressEvent(event);
     }
-    
-    // Handle special keys
-    switch (event->key()) {
-        case Qt::Key_Space:
-            onPlayPauseToggled(!isPaused);
-            break;
-        case Qt::Key_R:
-            onResetClicked();
-            break;
-        case Qt::Key_Escape:
-            close();
-            break;
-    }
-    
-    QMainWindow::keyPressEvent(event);
-}
-
-void MainWindow::keyReleaseEvent(QKeyEvent* event) {
-    if (event->key() < 256) {
-        keys[event->key()] = false;
-    }
-    
-    QMainWindow::keyReleaseEvent(event);
-}
-
-void MainWindow::mouseMoveEvent(QMouseEvent* event) {
-    lastMouseX = event->x();
-    lastMouseY = event->y();
-    
-    QMainWindow::mouseMoveEvent(event);
-}
-
-void MainWindow::mousePressEvent(QMouseEvent* event) {
-    if (event->button() < 3) {
-        mouseButtons[event->button()] = true;
-    }
-    
-    QMainWindow::mousePressEvent(event);
-}
-
-void MainWindow::mouseReleaseEvent(QMouseEvent* event) {
-    if (event->button() < 3) {
-        mouseButtons[event->button()] = false;
-    }
-    
-    QMainWindow::mouseReleaseEvent(event);
-}
-
-void MainWindow::wheelEvent(QWheelEvent* event) {
-    // Handle zoom with mouse wheel
-    if (camera->getMode() == CameraMode::FREE) {
-        double zoomAmount = event->angleDelta().y() * 0.1;
-        camera->moveForward(zoomAmount * 1000000.0);
-    }
-    
-    QMainWindow::wheelEvent(event);
-}
-
-void MainWindow::resizeEvent(QResizeEvent* event) {
-    // Handle resize
-    QMainWindow::resizeEvent(event);
-    
-    // Update camera aspect ratio
-    if (vulkanWidget) {
-        double aspect = static_cast<double>(vulkanWidget->width()) / vulkanWidget->height();
-        camera->setAspectRatio(aspect);
-    }
-}
-
-NBodySimulator& MainWindow::getSimulator() {
-    return *simulator;
-}
-
-Camera& MainWindow::getCamera() {
-    return *camera;
-}
-
-void MainWindow::onPlayPauseToggled(bool checked) {
-    isPaused = !checked;
-    controlPanel->setPlayPauseState(!isPaused);
-}
-
-void MainWindow::onResetClicked() {
-    simulator->reset();
-    camera->reset();
-    frameTimer.restart();
-    updateSimulationStats();
-}
-
-void MainWindow::onTimeScaleChanged(double value) {
-    timeScale = value;
-    simulator->setTimeScale(timeScale);
-}
-
-void MainWindow::onCameraModeChanged(int index) {
-    CameraMode mode = static_cast<CameraMode>(index);
-    camera->setMode(mode);
-}
-
-void MainWindow::onPlanetSelected(int index) {
-    // When a planet is selected, switch to follow mode if not already
-    if (camera->getMode() != CameraMode::FOLLOW) {
-        camera->setMode(CameraMode::FOLLOW);
-        controlPanel->setCameraMode(CameraMode::FOLLOW);
-    }
-    
-    // Update camera target
-    const auto& planetNames = PlanetaryData::getPlanetNames();
-    if (index >= 0 && index < static_cast<int>(planetNames.size())) {
-        Planet* planet = simulator->getPlanet(planetNames[index]);
-        if (planet) {
-            camera->setTarget(planet->position, planet->velocity);
-        }
-    }
-}
-
-void MainWindow::onSimulationSpeedChanged(int value) {
-    // Map slider value (0-100) to time scale (0.1-10.0)
-    double speed = 0.1 + (value / 100.0) * 9.9;
-    simulator->setTimeScale(speed);
-    controlPanel->setTimeScale(speed);
 }

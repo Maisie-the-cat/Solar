@@ -1,127 +1,214 @@
-#include "physics/nbody.h"
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
+//
+// Entry point. With Qt+Vulkan built in, the GUI is the default and
+// --console selects the text simulation. Headless builds always run
+// the console simulation.
+
 #include "data/planetary_data.h"
+#include "physics/nbody.h"
+#include "utils/constants.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
-#include <iomanip>
-#include <chrono>
-#include <thread>
+#include <string>
 
-// Simple console-based simulation for testing without Qt
-void runConsoleSimulation() {
-    std::cout << "Solar System Simulator v1.0.0" << std::endl;
-    std::cout << "================================" << std::endl;
-    std::cout << "Using NASA JPL Horizons and planetary fact sheet data" << std::endl;
-    std::cout << std::endl;
-    
-    // Initialize simulation
-    NBodySimulator simulator;
-    simulator.initializeSolarSystem();
-    
-    std::cout << "Simulation initialized with " 
-              << simulator.getPlanets().size() << " celestial bodies" << std::endl;
-    std::cout << std::endl;
-    
-    // Display initial positions
-    std::cout << "Initial positions (in AU):" << std::endl;
-    const auto& planets = simulator.getPlanets();
-    for (const auto& planet : planets) {
-        double x = planet->position.x / PlanetaryData::AU;
-        double y = planet->position.y / PlanetaryData::AU;
-        double z = planet->position.z / PlanetaryData::AU;
-        std::cout << "  " << std::left << std::setw(10) << planet->name 
-                  << " : (" << std::fixed << std::setprecision(4) 
-                  << x << ", " << y << ", " << z << ") AU" << std::endl;
-    }
-    std::cout << std::endl;
-    
-    // Run simulation for a few steps
-    std::cout << "Running simulation for 10 days..." << std::endl;
-    double dt = 86400.0; // 1 day in seconds
-    int steps = 10;
-    
-    for (int i = 0; i < steps; ++i) {
-        simulator.update(dt);
-        
-        // Display progress
-        std::cout << "Day " << (i + 1) << ":" << std::endl;
-        for (const auto& planet : planets) {
-            double x = planet->position.x / PlanetaryData::AU;
-            double y = planet->position.y / PlanetaryData::AU;
-            double z = planet->position.z / PlanetaryData::AU;
-            double distance = sqrt(x*x + y*y + z*z);
-            std::cout << "  " << std::left << std::setw(10) << planet->name 
-                      << " : (" << std::fixed << std::setprecision(4) 
-                      << x << ", " << y << ", " << z << ") AU, " 
-                      << "Distance: " << distance << " AU" << std::endl;
-        }
-        std::cout << std::endl;
-    }
-    
-    // Display final statistics
-    double totalEnergy = simulator.calculateTotalEnergy();
-    Vector3D totalMomentum = simulator.calculateTotalMomentum();
-    
-    std::cout << "Final Statistics:" << std::endl;
-    std::cout << "  Total Energy: " << std::scientific << totalEnergy << " J" << std::endl;
-    std::cout << "  Total Momentum: " << std::scientific << totalMomentum.magnitude() << " kg·m/s" << std::endl;
-    std::cout << std::endl;
-    
-    std::cout << "Simulation completed successfully!" << std::endl;
-    std::cout << "For full GUI experience, build with Qt6 and Vulkan support." << std::endl;
-}
-
-// Qt-based main function (used when Qt is available)
 #ifdef WITH_QT_GUI
 #include "gui/main_window.h"
 #include <QApplication>
-#include <QSurfaceFormat>
-
-int main(int argc, char *argv[]) {
-    // Set up Qt application
-    QApplication app(argc, argv);
-    
-    // Set application information
-    app.setApplicationName("Solar System Simulator");
-    app.setApplicationVersion("1.0.0");
-    app.setOrganizationName("NASA Data Project");
-    
-    // Set up Vulkan surface format
-    QSurfaceFormat format;
-    format.setRenderableType(QSurfaceFormat::VulkanSurface);
-    format.setProfile(QSurfaceFormat::NoProfile);
-    QSurfaceFormat::setDefaultFormat(format);
-    
-    try {
-        // Create and show main window
-        MainWindow window;
-        window.show();
-        
-        std::cout << "Solar System Simulator started" << std::endl;
-        std::cout << "Using NASA JPL Horizons and planetary fact sheet data" << std::endl;
-        std::cout << "Controls:" << std::endl;
-        std::cout << "  SPACE: Play/Pause simulation" << std::endl;
-        std::cout << "  R: Reset simulation" << std::endl;
-        std::cout << "  W/A/S/D: Move camera (Free mode)" << std::endl;
-        std::cout << "  Q/E: Move up/down (Free mode)" << std::endl;
-        std::cout << "  Mouse: Rotate camera (Free mode)" << std::endl;
-        std::cout << "  Wheel: Zoom (Free mode)" << std::endl;
-        
-        // Run application
-        return app.exec();
-        
-    } catch (const std::exception& e) {
-        std::cerr << "Fatal error: " << e.what() << std::endl;
-        return 1;
-    }
-}
-#else
-// Console-only main function
-int main() {
-    try {
-        runConsoleSimulation();
-        return 0;
-    } catch (const std::exception& e) {
-        std::cerr << "Fatal error: " << e.what() << std::endl;
-        return 1;
-    }
-}
 #endif
+
+namespace {
+
+struct CliOptions {
+    bool console = false;
+    bool help = false;
+    double days = 365.25;
+    double epochJd = 0.0;  // 0 = now
+    double daysPerSecond = 1.0;
+    bool paused = false;
+    bool validation = false;
+    int captureAfterFrames = 0;
+    std::string capturePath;
+    double cameraDistanceAu = 14.0;
+    std::string followBody;
+};
+
+void printHelp(const char* argv0) {
+    std::cout
+        << "Solar System Simulator -- Newtonian N-body solar system\n"
+        << "with real masses, JPL Keplerian initial conditions and a\n"
+        << "Vulkan renderer. GPL-3.0-or-later.\n\n"
+        << "Usage: " << argv0 << " [options]\n\n"
+        << "  --console            run the text simulation (no GUI)\n"
+        << "  --days N             console: simulated days (default 365.25)\n"
+        << "  --epoch-jd JD        start epoch as Julian Date (default: now)\n"
+        << "  --epoch YYYY-MM-DD   start epoch as a UTC date\n"
+        << "  --speed D            GUI: simulated days per second (default 1)\n"
+        << "  --paused             GUI: start paused\n"
+        << "  --distance AU        GUI: initial camera distance in AU\n"
+        << "  --follow NAME        GUI: follow a body (e.g. Saturn)\n"
+        << "  --validation         GUI: enable Vulkan validation layers\n"
+        << "                       if available\n"
+        << "  --capture FILE.ppm   GUI: render, save a PPM frame, quit\n"
+        << "  --capture-frames N   frames to render before capture\n"
+        << "                       (default 30)\n"
+        << "  --help               this text\n";
+}
+
+bool parseDouble(const char* text, double& out) {
+    char* end = nullptr;
+    out = std::strtod(text, &end);
+    return end != text && *end == '\0' && std::isfinite(out);
+}
+
+bool parseArgs(int argc, char** argv, CliOptions& opts) {
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        auto needValue = [&](const char* name) -> const char* {
+            if (i + 1 >= argc) {
+                std::cerr << "missing value for " << name << '\n';
+                return nullptr;
+            }
+            return argv[++i];
+        };
+        if (arg == "--help" || arg == "-h") {
+            opts.help = true;
+        } else if (arg == "--console") {
+            opts.console = true;
+        } else if (arg == "--paused") {
+            opts.paused = true;
+        } else if (arg == "--validation") {
+            opts.validation = true;
+        } else if (arg == "--days") {
+            const char* v = needValue("--days");
+            if (!v || !parseDouble(v, opts.days)) return false;
+        } else if (arg == "--epoch-jd") {
+            const char* v = needValue("--epoch-jd");
+            if (!v || !parseDouble(v, opts.epochJd)) return false;
+        } else if (arg == "--epoch") {
+            const char* v = needValue("--epoch");
+            int y = 0, m = 0, d = 0;
+            if (!v || std::sscanf(v, "%d-%d-%d", &y, &m, &d) != 3 ||
+                m < 1 || m > 12 || d < 1 || d > 31) {
+                std::cerr << "bad --epoch date (want YYYY-MM-DD)\n";
+                return false;
+            }
+            opts.epochJd = PlanetaryData::julianDate(y, m, d, 12.0);
+        } else if (arg == "--speed") {
+            const char* v = needValue("--speed");
+            if (!v || !parseDouble(v, opts.daysPerSecond) ||
+                opts.daysPerSecond <= 0) return false;
+        } else if (arg == "--distance") {
+            const char* v = needValue("--distance");
+            if (!v || !parseDouble(v, opts.cameraDistanceAu) ||
+                opts.cameraDistanceAu <= 0) return false;
+        } else if (arg == "--follow") {
+            const char* v = needValue("--follow");
+            if (!v) return false;
+            opts.followBody = v;
+        } else if (arg == "--capture") {
+            const char* v = needValue("--capture");
+            if (!v) return false;
+            opts.capturePath = v;
+            if (opts.captureAfterFrames == 0) opts.captureAfterFrames = 30;
+        } else if (arg == "--capture-frames") {
+            const char* v = needValue("--capture-frames");
+            double frames = 0;
+            if (!v || !parseDouble(v, frames) || frames < 1) return false;
+            opts.captureAfterFrames = static_cast<int>(frames);
+        } else {
+            std::cerr << "unknown option: " << arg << '\n';
+            return false;
+        }
+    }
+    return true;
+}
+
+void printBodies(const NBodySimulator& sim, const char* title) {
+    std::cout << title << '\n';
+    std::printf("%-10s %14s %14s %14s %12s %10s\n", "Body", "x (AU)",
+                "y (AU)", "z (AU)", "dist (AU)", "speed km/s");
+    const Vector3D sunPos = sim.bodies().front().position;
+    for (const Planet& b : sim.bodies()) {
+        const Vector3D p = b.position * (1.0 / Constants::AU);
+        const double dist =
+            (b.position - sunPos).magnitude() / Constants::AU;
+        std::printf("%-10s %14.6f %14.6f %14.6f %12.6f %10.3f\n",
+                    b.name.c_str(), p.x, p.y, p.z, dist,
+                    b.velocity.magnitude() / 1000.0);
+    }
+}
+
+int runConsole(const CliOptions& opts) {
+    const double epoch = opts.epochJd > 0.0
+                             ? opts.epochJd
+                             : PlanetaryData::julianDateNow();
+    NBodySimulator sim;
+    sim.initializeSolarSystem(epoch);
+    int y, mo, d;
+    double h;
+    PlanetaryData::calendarFromJulian(epoch, y, mo, d, h);
+    std::printf("Solar System Simulator (console)\n"
+                "Epoch: %04d-%02d-%02d (JD %.2f), %zu bodies, "
+                "barycentric frame\n\n",
+                y, mo, d, epoch, sim.bodies().size());
+    printBodies(sim, "Initial state (ecliptic J2000):");
+    const double energy0 = sim.totalEnergy();
+    std::printf("\nTotal energy: %.10e J\nTotal momentum: %.3e kg m/s\n\n",
+                energy0, sim.totalMomentum().magnitude());
+
+    sim.advance(opts.days * Constants::SECONDS_PER_DAY);
+
+    std::printf("After %.2f simulated days:\n", opts.days);
+    printBodies(sim, "Final state:");
+    const double energy1 = sim.totalEnergy();
+    std::printf("\nTotal energy: %.10e J (relative drift %.3e)\n"
+                "Total momentum: %.3e kg m/s\n",
+                energy1, (energy1 - energy0) / energy0,
+                sim.totalMomentum().magnitude());
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    CliOptions opts;
+    if (!parseArgs(argc, argv, opts)) {
+        printHelp(argv[0]);
+        return 2;
+    }
+    if (opts.help) {
+        printHelp(argv[0]);
+        return 0;
+    }
+    try {
+#ifdef WITH_QT_GUI
+        if (!opts.console) {
+            QApplication app(argc, argv);
+            QApplication::setApplicationName("Solar System Simulator");
+            QApplication::setApplicationVersion("2.0.0");
+            MainWindow::Options windowOptions;
+            windowOptions.epochJulianDate = opts.epochJd;
+            windowOptions.daysPerSecond = opts.daysPerSecond;
+            windowOptions.startPaused = opts.paused;
+            windowOptions.validationLayers = opts.validation;
+            windowOptions.captureAfterFrames = opts.captureAfterFrames;
+            windowOptions.capturePath = opts.capturePath;
+            windowOptions.cameraDistanceAu = opts.cameraDistanceAu;
+            windowOptions.followBody = opts.followBody;
+            MainWindow window(windowOptions);
+            window.show();
+            return app.exec();
+        }
+#else
+        (void)opts;
+#endif
+        return runConsole(opts);
+    } catch (const std::exception& e) {
+        std::cerr << "Fatal error: " << e.what() << '\n';
+        return 1;
+    }
+}

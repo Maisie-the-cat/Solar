@@ -1,92 +1,86 @@
 #pragma once
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
+//
+// Real planetary data.
+//
+// Orbital elements are the JPL Keplerian elements and rates of
+// Standish & Williams (1992), Table 1, as published by NASA JPL at
+// https://ssd.jpl.nasa.gov/planets/approx_pos.html -- mean elements
+// with respect to the mean ecliptic and equinox of J2000, valid
+// 1800 AD to 2050 AD. JPL's nominal position errors for this
+// approximation over that interval range from ~1,000 km (Mercury)
+// to ~1.5 million km (Saturn) in heliocentric distance, and up to
+// 600 arcseconds in longitude for Saturn. That is the accuracy
+// ceiling of the initial conditions here; this program is not an
+// ephemeris and must not be used for navigation or pointing.
+//
+// "Earth" uses the Earth/Moon barycentre (EM Bary) elements, as JPL
+// publishes them, with the combined Earth+Moon mass. The Moon is not
+// simulated as a separate body.
+//
+// Masses and mean radii are NASA planetary fact sheet values
+// (https://nssdc.gsfc.nasa.gov/planetary/factsheet/).
 
 #include "../utils/vector3d.h"
-#include "../utils/constants.h"
+
 #include <string>
+#include <string_view>
 #include <vector>
-#include <map>
 
-// NASA JPL Horizons data structure for planetary orbital elements
-// Data sourced from NASA JPL Horizons system and planetary fact sheets
-// https://ssd.jpl.nasa.gov/horizons/
-// https://nssdc.gsfc.nasa.gov/planetary/factsheet/
-
+// Keplerian elements at J2000 plus linear rates per Julian century.
 struct OrbitalElements {
-    double semiMajorAxis;      // AU
+    double semiMajorAxisAu;
+    double semiMajorAxisRate;        // AU / century
     double eccentricity;
-    double inclination;        // degrees
-    double longitudeAscendingNode; // degrees
-    double argumentPerihelion; // degrees
-    double meanAnomaly;        // degrees
-    double epoch;              // Julian Date
-    double dailyMotion;        // degrees/day
-    double period;             // years
-};
-
-struct PhysicalProperties {
-    double mass;               // kg
-    double radius;             // km
-    double density;            // g/cm³
-    double rotationPeriod;    // hours
-    double albedo;             // geometric albedo
-    Vector3D color;           // RGB color (0-1)
-    std::string texturePath;   // Optional texture path
+    double eccentricityRate;         // / century
+    double inclinationDeg;
+    double inclinationRate;          // deg / century
+    double meanLongitudeDeg;
+    double meanLongitudeRate;        // deg / century
+    double longitudePerihelionDeg;   // varpi
+    double longitudePerihelionRate;  // deg / century
+    double longitudeNodeDeg;         // Omega
+    double longitudeNodeRate;        // deg / century
 };
 
 struct PlanetData {
     std::string name;
     std::string description;
-    OrbitalElements orbital;
-    PhysicalProperties physical;
-    bool hasRings;
-    std::vector<std::string> moons;
+    OrbitalElements orbital;  // meaningless for the Sun (all zero)
+    double massKg;
+    double meanRadiusKm;
+    Vector3D color;  // display colour, linear RGB 0..1
+    bool hasRings;   // display only
+};
+
+struct StateVector {
+    Vector3D position;  // metres, heliocentric ecliptic J2000
+    Vector3D velocity;  // metres per second
 };
 
 class PlanetaryData {
 public:
-    // Use constants from Constants namespace
-    // These are kept for backward compatibility
-    static const double AU;                    // Astronomical Unit in meters
-    static const double G;                     // Gravitational constant m³ kg⁻¹ s⁻²
-    static const double SOLAR_MASS;            // Solar mass in kg
-    static const double EARTH_MASS;            // Earth mass in kg
-    static const double EARTH_RADIUS;          // Earth radius in km
-    
-    // Initialize all planetary data
-    static void initialize();
-    
-    // Get planet data by name
-    static const PlanetData& getPlanetData(const std::string& name);
-    
-    // Get all planet names
-    static const std::vector<std::string>& getPlanetNames();
-    
-    // Calculate initial position and velocity from orbital elements
-    static void calculateInitialState(
-        const OrbitalElements& elements,
-        double& x, double& y, double& z,
-        double& vx, double& vy, double& vz
-    );
-    
-    // NASA JPL Horizons epoch (J2000.0)
-    static const double J2000_EPOCH;
-    
-    // Get planet data map
-    static const std::map<std::string, PlanetData>& getAllPlanetData();
+    // Sun first, then Mercury..Neptune in order.
+    static const std::vector<PlanetData>& all();
+    static const PlanetData& get(std::string_view name);
 
-private:
-    static std::map<std::string, PlanetData> planetDataMap;
-    static std::vector<std::string> planetNames;
-    static bool initialized;
-    
-    // Initialize individual planets with NASA data
-    static void initSun();
-    static void initMercury();
-    static void initVenus();
-    static void initEarth();
-    static void initMars();
-    static void initJupiter();
-    static void initSaturn();
-    static void initUranus();
-    static void initNeptune();
+    // Heliocentric ecliptic J2000 state of a planet at a Julian Date
+    // (TT/TDB; the UTC-TT offset of ~69 s is far below the accuracy
+    // of the elements and is ignored). Elements are propagated from
+    // J2000 with their linear rates, Kepler's equation is solved by
+    // Newton iteration, and velocity is the exact two-body velocity
+    // for mu = G * (M_sun + m_planet).
+    static StateVector stateAt(const PlanetData& planet, double julianDate);
+
+    // Solve Kepler's equation M = E - e sin E (radians).
+    static double solveKepler(double meanAnomalyRad, double eccentricity);
+
+    // Julian Date for a UTC calendar date/time (proleptic Gregorian).
+    static double julianDate(int year, int month, int day,
+                             double hourUtc = 0.0);
+    // Julian Date now (system clock, treated as UTC).
+    static double julianDateNow();
+    // Calendar date (UTC) for a Julian Date, for display.
+    static void calendarFromJulian(double jd, int& year, int& month,
+                                   int& day, double& hourUtc);
 };

@@ -1,220 +1,176 @@
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 #include "nbody.h"
+
 #include "../data/planetary_data.h"
-#include <iostream>
-#include <algorithm> // for std::clamp, std::min
+#include "../utils/constants.h"
 
-NBodySimulator::NBodySimulator() : timeScale(1.0) {
-    PlanetaryData::initialize();
-}
+#include <cmath>
+#include <stdexcept>
+#include <utility>
 
-void NBodySimulator::initializeSolarSystem() {
-    planets.clear();
-    
-    // Initialize Sun first (central body)
-    initSun();
-    
-    // Initialize all planets
-    const auto& planetNames = PlanetaryData::getPlanetNames();
-    for (const auto& name : planetNames) {
-        initPlanet(name);
+void NBodySimulator::initializeSolarSystem(double epochJulianDate) {
+    if (!std::isfinite(epochJulianDate)) {
+        throw std::invalid_argument("initializeSolarSystem: bad epoch");
     }
-    
-    // Save initial state
-    saveInitialState();
-    
-    std::cout << "Solar system initialized with " << planets.size() << " bodies" << std::endl;
-}
+    clear();
+    epochJd_ = epochJulianDate;
 
-void NBodySimulator::initSun() {
-    const auto& sunData = PlanetaryData::getPlanetData("Sun");
-    
-    // Sun starts at origin with zero velocity
-    auto sun = std::make_unique<Planet>(
-        "Sun",
-        Vector3D(0, 0, 0),
-        Vector3D(0, 0, 0),
-        sunData.physical.mass,
-        sunData.physical.radius,
-        sunData.physical.color,
-        sunData.hasRings
-    );
-    
-    planets.push_back(std::move(sun));
-}
-
-void NBodySimulator::initPlanet(const std::string& name) {
-    const auto& planetData = PlanetaryData::getPlanetData(name);
-    
-    // Calculate initial position and velocity from orbital elements
-    double x, y, z, vx, vy, vz;
-    PlanetaryData::calculateInitialState(
-        planetData.orbital,
-        x, y, z, vx, vy, vz
-    );
-    
-    auto planet = std::make_unique<Planet>(
-        name,
-        Vector3D(x, y, z),
-        Vector3D(vx, vy, vz),
-        planetData.physical.mass,
-        planetData.physical.radius,
-        planetData.physical.color,
-        planetData.hasRings
-    );
-    
-    planets.push_back(std::move(planet));
-    
-    std::cout << "Initialized " << name 
-              << " at (" << x/PlanetaryData::AU << ", " 
-              << y/PlanetaryData::AU << ", " 
-              << z/PlanetaryData::AU << ") AU" << std::endl;
-}
-
-void NBodySimulator::addPlanet(std::unique_ptr<Planet> planet) {
-    planets.push_back(std::move(planet));
-}
-
-void NBodySimulator::update(double dt) {
-    // Security: Enforce time step limits to prevent DoS
-    dt = std::clamp(dt, MIN_TIME_STEP, MAX_TIME_STEP);
-    
-    // Scale the time step
-    dt *= timeScale;
-    
-    // Security: Enforce maximum time step after scaling
-    dt = std::min(dt, MAX_TIME_STEP);
-    
-    // Leapfrog Integration (symplectic, better for orbital mechanics)
-    // Step 1: Update velocities by half step using current accelerations
-    for (auto& planet : planets) {
-        planet->updateVelocity(dt / 2.0);
+    for (const PlanetData& data : PlanetaryData::all()) {
+        Planet body;
+        body.name = data.name;
+        body.mass = data.massKg;
+        body.radiusKm = data.meanRadiusKm;
+        body.color = data.color;
+        body.hasRings = data.hasRings;
+        body.emissive = (data.name == "Sun");
+        if (data.name != "Sun") {
+            const StateVector state =
+                PlanetaryData::stateAt(data, epochJulianDate);
+            body.position = state.position;
+            body.velocity = state.velocity;
+        }
+        addBody(std::move(body));
     }
-    
-    // Step 2: Update positions by full step using new velocities
-    calculateGravitationalForces();
-    for (auto& planet : planets) {
-        planet->updatePosition(dt);
+
+    // Shift to the barycentric frame: centre of mass at the origin,
+    // total momentum zero. Without this the heliocentric initial
+    // conditions make the whole system drift at ~12 m/s (mostly
+    // Jupiter's reflex motion) and pin the Sun unrealistically.
+    double totalMass = 0.0;
+    Vector3D comPosition, comVelocity;
+    for (const Planet& b : bodies_) {
+        totalMass += b.mass;
+        comPosition += b.position * b.mass;
+        comVelocity += b.velocity * b.mass;
     }
-    
-    // Step 3: Update velocities by half step using new accelerations
-    calculateGravitationalForces();
-    for (auto& planet : planets) {
-        planet->updateVelocity(dt / 2.0);
+    comPosition *= 1.0 / totalMass;
+    comVelocity *= 1.0 / totalMass;
+    for (Planet& b : bodies_) {
+        b.position -= comPosition;
+        b.velocity -= comVelocity;
     }
+
+    elapsed_ = 0.0;
+    accelerationsValid_ = false;
+    ensureAccelerations();
+    initial_ = bodies_;
 }
 
-void NBodySimulator::calculateGravitationalForces() {
-    // Reset all accelerations
-    for (auto& planet : planets) {
-        planet->resetAcceleration();
+void NBodySimulator::initializeSolarSystemNow() {
+    initializeSolarSystem(PlanetaryData::julianDateNow());
+}
+
+void NBodySimulator::addBody(Planet body) {
+    if (bodies_.size() >= MAX_BODIES) {
+        throw std::length_error("NBodySimulator: MAX_BODIES exceeded");
     }
-    
-    // Calculate gravitational acceleration for each pair of planets
-    for (size_t i = 0; i < planets.size(); ++i) {
-        for (size_t j = i + 1; j < planets.size(); ++j) {
-            Planet& p1 = *planets[i];
-            Planet& p2 = *planets[j];
-            
-            // Calculate acceleration on p1 due to p2
-            Vector3D accel1 = p1.gravitationalAcceleration(p2);
-            p1.addAcceleration(accel1);
-            
-            // Calculate acceleration on p2 due to p1 (Newton's third law)
-            Vector3D accel2 = p2.gravitationalAcceleration(p1);
-            p2.addAcceleration(accel2);
+    if (!(body.mass > 0.0) || !body.position.isFinite() ||
+        !body.velocity.isFinite()) {
+        throw std::invalid_argument("addBody: non-finite state or mass");
+    }
+    bodies_.push_back(std::move(body));
+    accelerationsValid_ = false;
+}
+
+void NBodySimulator::clear() {
+    bodies_.clear();
+    initial_.clear();
+    elapsed_ = 0.0;
+    accelerationsValid_ = false;
+}
+
+void NBodySimulator::computeAccelerations() {
+    for (Planet& b : bodies_) b.acceleration = Vector3D::zero();
+    const double eps2 = Constants::SOFTENING_EPSILON *
+                        Constants::SOFTENING_EPSILON;
+    for (std::size_t i = 0; i < bodies_.size(); ++i) {
+        for (std::size_t j = i + 1; j < bodies_.size(); ++j) {
+            Planet& a = bodies_[i];
+            Planet& b = bodies_[j];
+            const Vector3D r = b.position - a.position;
+            const double r2soft = r.magnitudeSquared() + eps2;
+            const double inv = 1.0 / (r2soft * std::sqrt(r2soft));
+            // One evaluation, both bodies (Newton's third law):
+            // a_a += G m_b r / (r^2+eps^2)^3/2
+            // a_b -= G m_a r / (r^2+eps^2)^3/2
+            a.acceleration += r * (Constants::G * b.mass * inv);
+            b.acceleration -= r * (Constants::G * a.mass * inv);
         }
     }
+    accelerationsValid_ = true;
 }
 
-const std::vector<std::unique_ptr<Planet>>& NBodySimulator::getPlanets() const {
-    return planets;
+void NBodySimulator::ensureAccelerations() {
+    if (!accelerationsValid_) computeAccelerations();
 }
 
-Planet* NBodySimulator::getPlanet(const std::string& name) {
-    for (auto& planet : planets) {
-        if (planet->name == name) {
-            return planet.get();
-        }
+void NBodySimulator::step(double dt) {
+    if (!std::isfinite(dt) || dt == 0.0) {
+        throw std::invalid_argument("step: dt must be finite and non-zero");
+    }
+    ensureAccelerations();
+    const double half = 0.5 * dt;
+    for (Planet& b : bodies_) b.velocity += b.acceleration * half;  // kick
+    for (Planet& b : bodies_) b.position += b.velocity * dt;        // drift
+    computeAccelerations();
+    for (Planet& b : bodies_) b.velocity += b.acceleration * half;  // kick
+    elapsed_ += dt;
+}
+
+void NBodySimulator::advance(double simSeconds) {
+    if (!std::isfinite(simSeconds)) {
+        throw std::invalid_argument("advance: non-finite interval");
+    }
+    if (simSeconds == 0.0) return;
+    const double steps = std::ceil(std::abs(simSeconds) / maxStep_);
+    const double dt = simSeconds / steps;
+    const auto count = static_cast<long long>(steps);
+    for (long long i = 0; i < count; ++i) step(dt);
+}
+
+void NBodySimulator::setMaxStepSeconds(double seconds) {
+    if (!std::isfinite(seconds) || seconds <= 0.0) {
+        throw std::invalid_argument("setMaxStepSeconds: must be positive");
+    }
+    maxStep_ = seconds;
+}
+
+const Planet* NBodySimulator::find(const std::string& name) const {
+    for (const Planet& b : bodies_) {
+        if (b.name == name) return &b;
     }
     return nullptr;
 }
 
-Planet* NBodySimulator::getSun() {
-    return getPlanet("Sun");
-}
-
-void NBodySimulator::setTimeScale(double scale) {
-    // Security: Validate input to prevent extreme values
-    const double MIN_SCALE = 0.01;  // 1/100x speed
-    const double MAX_SCALE = 100.0; // 100x speed
-    
-    if (scale < MIN_SCALE || scale > MAX_SCALE) {
-        throw std::invalid_argument("Time scale out of range [" + 
-                                  std::to_string(MIN_SCALE) + ", " + 
-                                  std::to_string(MAX_SCALE) + "]");
-    }
-    
-    timeScale = scale;
-}
-
-double NBodySimulator::getTimeScale() const {
-    return timeScale;
-}
-
-double NBodySimulator::calculateTotalEnergy() const {
-    double totalEnergy = 0.0;
-    
-    // Kinetic energy of all planets
-    for (const auto& planet : planets) {
-        totalEnergy += planet->kineticEnergy();
-    }
-    
-    // Potential energy between all pairs
-    for (size_t i = 0; i < planets.size(); ++i) {
-        for (size_t j = i + 1; j < planets.size(); ++j) {
-            totalEnergy += planets[i]->potentialEnergy(*planets[j]);
+double NBodySimulator::totalEnergy() const {
+    double total = 0.0;
+    for (const Planet& b : bodies_) total += b.kineticEnergy();
+    for (std::size_t i = 0; i < bodies_.size(); ++i) {
+        for (std::size_t j = i + 1; j < bodies_.size(); ++j) {
+            total += bodies_[i].potentialEnergy(bodies_[j]);
         }
     }
-    
-    return totalEnergy;
+    return total;
 }
 
-Vector3D NBodySimulator::calculateTotalMomentum() const {
-    Vector3D totalMomentum;
-    for (const auto& planet : planets) {
-        totalMomentum += planet->velocity * planet->mass;
+Vector3D NBodySimulator::totalMomentum() const {
+    Vector3D total;
+    for (const Planet& b : bodies_) total += b.velocity * b.mass;
+    return total;
+}
+
+Vector3D NBodySimulator::totalAngularMomentum() const {
+    Vector3D total;
+    for (const Planet& b : bodies_) {
+        total += b.position.cross(b.velocity) * b.mass;
     }
-    return totalMomentum;
+    return total;
 }
 
 void NBodySimulator::reset() {
-    planets.clear();
-    for (auto& planet : initialState) {
-        auto copy = std::make_unique<Planet>(
-            planet->name,
-            planet->position,
-            planet->velocity,
-            planet->mass,
-            planet->radius,
-            planet->color,
-            planet->hasRings
-        );
-        planets.push_back(std::move(copy));
-    }
-}
-
-void NBodySimulator::saveInitialState() {
-    initialState.clear();
-    for (auto& planet : planets) {
-        auto copy = std::make_unique<Planet>(
-            planet->name,
-            planet->position,
-            planet->velocity,
-            planet->mass,
-            planet->radius,
-            planet->color,
-            planet->hasRings
-        );
-        initialState.push_back(std::move(copy));
-    }
+    if (initial_.empty()) return;
+    bodies_ = initial_;
+    elapsed_ = 0.0;
+    accelerationsValid_ = false;
+    ensureAccelerations();
 }
