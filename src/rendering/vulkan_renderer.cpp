@@ -602,10 +602,10 @@ VkShaderModule VulkanRenderer::createShaderModule(const std::uint32_t* code,
     info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     info.codeSize = sizeBytes;
     info.pCode = code;
-    VkShaderModule module = VK_NULL_HANDLE;
-    check(vkCreateShaderModule(device_, &info, nullptr, &module),
+    VkShaderModule shaderModule = VK_NULL_HANDLE;
+    check(vkCreateShaderModule(device_, &info, nullptr, &shaderModule),
           "vkCreateShaderModule");
-    return module;
+    return shaderModule;
 }
 
 void VulkanRenderer::createPipelines() {
@@ -649,11 +649,11 @@ void VulkanRenderer::createPipelines() {
     VkShaderModule trailFrag =
         createShaderModule(shaders::trail_frag, shaders::trail_frag_size);
 
-    auto stage = [](VkShaderStageFlagBits stageBit, VkShaderModule module) {
+    auto stage = [](VkShaderStageFlagBits stageBit, VkShaderModule shader) {
         VkPipelineShaderStageCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         info.stage = stageBit;
-        info.module = module;
+        info.module = shader;
         info.pName = "main";
         return info;
     };
