@@ -1,49 +1,39 @@
 #pragma once
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 
 #include "../utils/vector3d.h"
-#include "../data/planetary_data.h"
+
 #include <string>
 
-class Planet {
-public:
+// One gravitating body. State is barycentric ecliptic J2000
+// coordinates in SI units. `acceleration` is a cache maintained by
+// NBodySimulator (the acceleration at the current position); it is
+// not independent state.
+struct Planet {
     std::string name;
-    Vector3D position;      // meters
-    Vector3D velocity;      // meters/second
-    Vector3D acceleration;  // meters/second²
-    double mass;            // kg
-    double radius;          // km
-    Vector3D color;         // RGB (0-1)
-    bool hasRings;
-    
-    // Constructor
-    Planet(const std::string& name, const Vector3D& position, 
-           const Vector3D& velocity, double mass, double radius,
-           const Vector3D& color, bool hasRings = false);
-    
-    // Update position using current velocity (for Leapfrog integration)
-    void updatePosition(double dt);
-    
-    // Update velocity using current acceleration (for Leapfrog integration)
-    void updateVelocity(double dt);
-    
-    // Reset acceleration
-    void resetAcceleration();
-    
-    // Add acceleration contribution
-    void addAcceleration(const Vector3D& accel);
-    
-    // Get gravitational acceleration from another planet
+    Vector3D position;      // metres
+    Vector3D velocity;      // metres per second
+    Vector3D acceleration;  // metres per second^2, cached
+    double mass = 0.0;      // kilograms
+    double radiusKm = 0.0;  // mean radius, kilometres (display/info)
+    Vector3D color{1, 1, 1};  // linear RGB 0..1, display only
+    bool hasRings = false;    // display only; rings are not simulated
+    bool emissive = false;    // display only (the Sun)
+
+    Planet() = default;
+    Planet(std::string name_, Vector3D position_, Vector3D velocity_,
+           double mass_, double radiusKm_, Vector3D color_,
+           bool hasRings_ = false, bool emissive_ = false);
+
+    // Acceleration of this body due to `other` alone:
+    //   a = G * m_other * r_vec / (|r|^2 + eps^2)^(3/2)
+    // where r_vec = other.position - position and eps is the Plummer
+    // softening length (Constants::SOFTENING_EPSILON).
     Vector3D gravitationalAcceleration(const Planet& other) const;
-    
-    // Get distance to another planet
+
     double distanceTo(const Planet& other) const;
-    
-    // Get kinetic energy
     double kineticEnergy() const;
-    
-    // Get potential energy relative to another planet
+    // Softened pair potential energy, consistent with the force:
+    //   U = -G * m1 * m2 / sqrt(|r|^2 + eps^2)
     double potentialEnergy(const Planet& other) const;
-    
-    // Get total mechanical energy relative to another planet
-    double mechanicalEnergy(const Planet& other) const;
 };

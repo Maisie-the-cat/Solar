@@ -1,191 +1,149 @@
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 #include "control_panel.h"
+
+#include <QComboBox>
+#include <QGroupBox>
+#include <QLabel>
 #include <QPushButton>
 #include <QSlider>
-#include <QComboBox>
-#include <QLabel>
-#include <QDoubleSpinBox>
 #include <QVBoxLayout>
-#include <QGroupBox>
-#include <QFormLayout>
-#include <QHBoxLayout>
-#include <QStringList>
+
 #include <cmath>
 
+namespace {
+// Slider 0..100 maps log10(days/sec) from -2 (0.01) to ~2.56 (365).
+double sliderToDaysPerSecond(int value) {
+    return std::pow(10.0, -2.0 + value * (4.5623 / 100.0));
+}
+}  // namespace
+
 ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
-    createUI();
-}
+    auto* layout = new QVBoxLayout(this);
 
-ControlPanel::~ControlPanel() {
-}
+    auto* playbackBox = new QGroupBox(tr("Playback"), this);
+    auto* playbackLayout = new QVBoxLayout(playbackBox);
+    playPauseButton_ = new QPushButton(tr("Pause"), playbackBox);
+    auto* resetButton = new QPushButton(tr("Reset to epoch"), playbackBox);
+    speedLabel_ = new QLabel(playbackBox);
+    speedSlider_ = new QSlider(Qt::Horizontal, playbackBox);
+    speedSlider_->setRange(0, 100);
+    speedSlider_->setValue(44);  // ~1 day per second
+    playbackLayout->addWidget(playPauseButton_);
+    playbackLayout->addWidget(resetButton);
+    playbackLayout->addWidget(new QLabel(tr("Simulation speed"), playbackBox));
+    playbackLayout->addWidget(speedSlider_);
+    playbackLayout->addWidget(speedLabel_);
+    layout->addWidget(playbackBox);
 
-void ControlPanel::createUI() {
-    mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(10, 10, 10, 10);
-    mainLayout->setSpacing(10);
-    
-    // Simulation Control Group
-    QGroupBox* simulationGroup = new QGroupBox("Simulation Control", this);
-    QVBoxLayout* simulationLayout = new QVBoxLayout(simulationGroup);
-    
-    playPauseButton = new QPushButton("Play", this);
-    playPauseButton->setCheckable(true);
-    playPauseButton->setChecked(true);
-    
-    resetButton = new QPushButton("Reset", this);
-    
-    simulationLayout->addWidget(playPauseButton);
-    simulationLayout->addWidget(resetButton);
-    
-    // Simulation Speed Control
-    QGroupBox* speedGroup = new QGroupBox("Simulation Speed", this);
-    QFormLayout* speedLayout = new QFormLayout(speedGroup);
-    
-    simulationSpeedSlider = new QSlider(Qt::Horizontal, this);
-    simulationSpeedSlider->setRange(0, 100);
-    simulationSpeedSlider->setValue(50); // Middle value
-    
-    timeScaleSpinBox = new QDoubleSpinBox(this);
-    timeScaleSpinBox->setRange(0.1, 10.0);
-    timeScaleSpinBox->setValue(1.0);
-    timeScaleSpinBox->setSingleStep(0.1);
-    
-    speedLayout->addRow("Speed:", simulationSpeedSlider);
-    speedLayout->addRow("Time Scale:", timeScaleSpinBox);
-    
-    // Camera Control
-    QGroupBox* cameraGroup = new QGroupBox("Camera", this);
-    QFormLayout* cameraLayout = new QFormLayout(cameraGroup);
-    
-    cameraModeComboBox = new QComboBox(this);
-    cameraModeComboBox->addItem("Top-Down");
-    cameraModeComboBox->addItem("Follow");
-    cameraModeComboBox->addItem("Free");
-    cameraModeComboBox->addItem("First Person");
-    
-    planetComboBox = new QComboBox(this);
-    
-    cameraLayout->addRow("Mode:", cameraModeComboBox);
-    cameraLayout->addRow("Target:", planetComboBox);
-    
-    // Statistics Display
-    QGroupBox* statsGroup = new QGroupBox("Statistics", this);
-    QFormLayout* statsLayout = new QFormLayout(statsGroup);
-    
-    timeLabel = new QLabel("Time: 0.00 years", this);
-    energyLabel = new QLabel("Energy: 0.00e0 J", this);
-    momentumLabel = new QLabel("Momentum: 0.00e0 kg·m/s", this);
-    timeScaleLabel = new QLabel("Time Scale: 1.0x", this);
-    
-    statsLayout->addRow("Simulation Time:", timeLabel);
-    statsLayout->addRow("Total Energy:", energyLabel);
-    statsLayout->addRow("Total Momentum:", momentumLabel);
-    statsLayout->addRow("Current Speed:", timeScaleLabel);
-    
-    // Add all groups to main layout
-    mainLayout->addWidget(simulationGroup);
-    mainLayout->addWidget(speedGroup);
-    mainLayout->addWidget(cameraGroup);
-    mainLayout->addWidget(statsGroup);
-    mainLayout->addStretch();
-    
-    // Connect signals
-    connect(playPauseButton, &QPushButton::clicked, this, &ControlPanel::onPlayPauseClicked);
-    connect(resetButton, &QPushButton::clicked, this, &ControlPanel::onResetClicked);
-    connect(timeScaleSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), 
-            this, &ControlPanel::onTimeScaleChanged);
-    connect(simulationSpeedSlider, &QSlider::valueChanged, 
-            this, &ControlPanel::onSimulationSpeedChanged);
-    connect(cameraModeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), 
-            this, &ControlPanel::onCameraModeChanged);
-    connect(planetComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), 
-            this, &ControlPanel::onPlanetSelected);
-}
+    auto* cameraBox = new QGroupBox(tr("Camera"), this);
+    auto* cameraLayout = new QVBoxLayout(cameraBox);
+    cameraCombo_ = new QComboBox(cameraBox);
+    cameraCombo_->addItems({tr("Orbit"), tr("Follow body"), tr("Top-down")});
+    bodyCombo_ = new QComboBox(cameraBox);
+    cameraLayout->addWidget(new QLabel(tr("Mode"), cameraBox));
+    cameraLayout->addWidget(cameraCombo_);
+    cameraLayout->addWidget(new QLabel(tr("Body"), cameraBox));
+    cameraLayout->addWidget(bodyCombo_);
+    layout->addWidget(cameraBox);
 
-void ControlPanel::setPlanetList(const std::vector<std::string>& planets) {
-    planetNames = planets;
-    planetComboBox->clear();
-    
-    for (const auto& planet : planets) {
-        planetComboBox->addItem(QString::fromStdString(planet));
+    auto* infoBox = new QGroupBox(tr("Simulation"), this);
+    auto* infoLayout = new QVBoxLayout(infoBox);
+    dateLabel_ = new QLabel(infoBox);
+    statsLabel_ = new QLabel(infoBox);
+    bodyInfoLabel_ = new QLabel(infoBox);
+    for (QLabel* label : {dateLabel_, statsLabel_, bodyInfoLabel_}) {
+        label->setWordWrap(true);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        infoLayout->addWidget(label);
     }
-    
-    updatePlanetInfo();
+    layout->addWidget(infoBox);
+
+    auto* help = new QLabel(
+        tr("Drag to orbit, mouse wheel to zoom.\n"
+           "Space: play/pause    R: reset\n"
+           "Positions are to scale; body sizes are exaggerated "
+           "so planets are visible (see README)."),
+        this);
+    help->setWordWrap(true);
+    layout->addWidget(help);
+
+    deviceLabel_ = new QLabel(this);
+    deviceLabel_->setWordWrap(true);
+    layout->addWidget(deviceLabel_);
+    layout->addStretch(1);
+    setMinimumWidth(280);
+    setMaximumWidth(340);
+
+    connect(playPauseButton_, &QPushButton::clicked, this, [this] {
+        setPlaying(!playing_);
+        emit playPauseChanged(playing_);
+    });
+    connect(resetButton, &QPushButton::clicked, this,
+            &ControlPanel::resetClicked);
+    connect(speedSlider_, &QSlider::valueChanged, this, [this](int) {
+        updateSpeedLabel();
+        emit speedChanged(daysPerSecond());
+    });
+    connect(cameraCombo_, &QComboBox::currentIndexChanged, this,
+            &ControlPanel::cameraModeChanged);
+    connect(bodyCombo_, &QComboBox::currentIndexChanged, this,
+            &ControlPanel::bodySelected);
+    updateSpeedLabel();
 }
 
-void ControlPanel::setSelectedPlanet(int index) {
-    if (index >= 0 && index < planetComboBox->count()) {
-        planetComboBox->setCurrentIndex(index);
+void ControlPanel::updateSpeedLabel() {
+    const double dps = daysPerSecond();
+    speedLabel_->setText(
+        dps < 1.0
+            ? tr("%1 hours / second").arg(dps * 24.0, 0, 'f', 2)
+            : tr("%1 days / second").arg(dps, 0, 'f', dps < 10 ? 2 : 0));
+}
+
+void ControlPanel::setBodyNames(const std::vector<std::string>& names) {
+    bodyCombo_->clear();
+    for (const std::string& name : names) {
+        bodyCombo_->addItem(QString::fromStdString(name));
     }
+    // Default selection: Earth (index 3: Sun, Mercury, Venus, Earth).
+    if (bodyCombo_->count() > 3) bodyCombo_->setCurrentIndex(3);
 }
 
-int ControlPanel::getSelectedPlanetIndex() const {
-    return planetComboBox->currentIndex();
+int ControlPanel::selectedBodyIndex() const {
+    return bodyCombo_->currentIndex();
 }
 
-size_t ControlPanel::getPlanetCount() const {
-    return planetNames.size();
+void ControlPanel::setSelectedBody(int index) {
+    if (index >= 0 && index < bodyCombo_->count())
+        bodyCombo_->setCurrentIndex(index);
 }
 
-void ControlPanel::setPlanetPosition(int index, const Vector3D& position) {
-    // In a real implementation, this would update the planet's position display
-    // For now, we'll just store the information
+void ControlPanel::setCameraModeIndex(int index) {
+    if (index >= 0 && index < cameraCombo_->count())
+        cameraCombo_->setCurrentIndex(index);
 }
 
-void ControlPanel::setSimulationTime(double time) {
-    // Convert seconds to years for display
-    double years = time / (60 * 60 * 24 * 365.25);
-    timeLabel->setText(QString("Time: %1 years").arg(years, 0, 'f', 2));
+int ControlPanel::cameraModeIndex() const {
+    return cameraCombo_->currentIndex();
 }
 
-void ControlPanel::setTotalEnergy(double energy) {
-    energyLabel->setText(QString("Energy: %1 J").arg(energy, 0, 'e', 2));
+double ControlPanel::daysPerSecond() const {
+    return sliderToDaysPerSecond(speedSlider_->value());
 }
 
-void ControlPanel::setTotalMomentum(double momentum) {
-    momentumLabel->setText(QString("Momentum: %1 kg·m/s").arg(momentum, 0, 'e', 2));
+void ControlPanel::setPlaying(bool playing) {
+    playing_ = playing;
+    playPauseButton_->setText(playing ? tr("Pause") : tr("Play"));
 }
 
-void ControlPanel::setTimeScale(double scale) {
-    timeScaleLabel->setText(QString("Time Scale: %1x").arg(scale, 0, 'f', 2));
-    timeScaleSpinBox->setValue(scale);
+void ControlPanel::setDateText(const std::string& text) {
+    dateLabel_->setText(QString::fromStdString(text));
 }
-
-void ControlPanel::setCameraMode(int mode) {
-    cameraModeComboBox->setCurrentIndex(mode);
+void ControlPanel::setStatsText(const std::string& text) {
+    statsLabel_->setText(QString::fromStdString(text));
 }
-
-void ControlPanel::setPlayPauseState(bool isPlaying) {
-    playPauseButton->setChecked(isPlaying);
-    playPauseButton->setText(isPlaying ? "Pause" : "Play");
+void ControlPanel::setBodyInfoText(const std::string& text) {
+    bodyInfoLabel_->setText(QString::fromStdString(text));
 }
-
-void ControlPanel::onPlayPauseClicked() {
-    bool isPlaying = playPauseButton->isChecked();
-    playPauseButton->setText(isPlaying ? "Pause" : "Play");
-    emit playPauseToggled(isPlaying);
-}
-
-void ControlPanel::onResetClicked() {
-    emit resetClicked();
-}
-
-void ControlPanel::onTimeScaleChanged(double value) {
-    emit timeScaleChanged(value);
-}
-
-void ControlPanel::onCameraModeChanged(int index) {
-    emit cameraModeChanged(index);
-}
-
-void ControlPanel::onPlanetSelected(int index) {
-    emit planetSelected(index);
-}
-
-void ControlPanel::onSimulationSpeedChanged(int value) {
-    emit simulationSpeedChanged(value);
-}
-
-void ControlPanel::updatePlanetInfo() {
-    // Update planet information display
-    // In a real implementation, this would show detailed info about the selected planet
+void ControlPanel::setDeviceText(const std::string& text) {
+    deviceLabel_->setText(QString::fromStdString(text));
 }

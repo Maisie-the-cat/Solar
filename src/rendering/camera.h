@@ -1,130 +1,75 @@
 #pragma once
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 
-#include "../utils/vector3d.h"
 #include "../utils/matrix4x4.h"
-#include <string>
 
-enum class CameraMode {
-    TOP_DOWN,    // Look down on the solar system from above
-    FOLLOW,      // Follow a specific planet
-    FREE,        // Free camera with keyboard/mouse control
-    FIRST_PERSON // First-person view from a planet
-};
+#include <algorithm>
+#include <cmath>
+#include "../utils/vector3d.h"
+
+// Orbit camera working in scene units of astronomical units.
+//
+// Scene frame: the simulation's ecliptic J2000 coordinates
+// (x toward the vernal equinox, z toward ecliptic north) are mapped
+// to a right-handed scene frame with +Y up:
+//     scene = (ecliptic.x, ecliptic.z, -ecliptic.y)
+// Viewed from ecliptic north (+Y in scene space) the planets orbit
+// counter-clockwise, as they do in reality.
+//
+// The camera orbits a target point: yaw around the scene Y axis,
+// pitch above/below the ecliptic plane, distance in AU. Modes:
+//   Orbit   -- target fixed (default: the Sun/barycentre area),
+//              user drags to rotate, wheel to zoom.
+//   Follow  -- target tracks a selected body each frame; the user
+//              can still rotate/zoom around it.
+//   TopDown -- directly above the target looking down -Y with
+//              ecliptic +x to the right; wheel zooms.
+enum class CameraMode { Orbit, Follow, TopDown };
 
 class Camera {
 public:
-    // Constructor
-    Camera();
-    
-    // Update camera based on mode and input
-    void update(double dt);
-    
-    // Set camera mode
-    void setMode(CameraMode mode);
-    
-    // Get camera mode
-    CameraMode getMode() const;
-    
-    // Set target to follow (for FOLLOW mode)
-    void setTarget(const Vector3D& targetPosition, const Vector3D& targetVelocity);
-    
-    // Get view matrix
-    Matrix4x4 getViewMatrix() const;
-    
-    // Get projection matrix
-    Matrix4x4 getProjectionMatrix() const;
-    
-    // Get combined view-projection matrix
-    Matrix4x4 getViewProjectionMatrix() const;
-    
-    // Get camera position
-    Vector3D getPosition() const;
-    
-    // Get camera direction
-    Vector3D getDirection() const;
-    
-    // Get camera up vector
-    Vector3D getUp() const;
-    
-    // Set camera position
-    void setPosition(const Vector3D& position);
-    
-    // Set camera direction
-    void setDirection(const Vector3D& direction);
-    
-    // Set camera up vector
-    void setUp(const Vector3D& up);
-    
-    // Set field of view
-    void setFov(double fov);
-    
-    // Set aspect ratio
-    void setAspectRatio(double aspect);
-    
-    // Set near and far clipping planes
-    void setClippingPlanes(double near, double far);
-    
-    // Move camera (for FREE mode)
-    void moveForward(double amount);
-    void moveBackward(double amount);
-    void moveLeft(double amount);
-    void moveRight(double amount);
-    void moveUp(double amount);
-    void moveDown(double amount);
-    
-    // Rotate camera (for FREE mode)
-    void rotateYaw(double angle);
-    void rotatePitch(double angle);
-    
-    // Set rotation angles
-    void setYaw(double yaw);
-    void setPitch(double pitch);
-    
-    // Get rotation angles
-    double getYaw() const;
-    double getPitch() const;
-    
-    // Set distance for follow camera
-    void setFollowDistance(double distance);
-    
-    // Set height for top-down camera
-    void setTopDownHeight(double height);
-    
-    // Reset camera to default position
-    void reset();
-    
+    Camera() = default;
+
+    void setMode(CameraMode mode) { mode_ = mode; }
+    CameraMode mode() const { return mode_; }
+
+    void setTargetAu(const Vector3D& targetSceneAu) { target_ = targetSceneAu; }
+    Vector3D targetAu() const { return target_; }
+
+    void rotate(double deltaYawRad, double deltaPitchRad);
+    void zoom(double factor);  // factor > 1 zooms in
+    void setDistanceAu(double distance);
+    double distanceAu() const { return distanceAu_; }
+    void setYawPitch(double yawRad, double pitchRad);
+
+    void setAspectRatio(double aspect) { aspect_ = aspect; }
+    void setFovDegrees(double fov) { fovDeg_ = fov; }
+
+    Vector3D positionAu() const;
+    Matrix4x4 viewMatrix() const;
+    Matrix4x4 projectionMatrix() const;
+    Matrix4x4 viewProjectionMatrix() const {
+        return projectionMatrix() * viewMatrix();
+    }
+
+    // Ecliptic metres -> scene AU.
+    static Vector3D toSceneAu(const Vector3D& eclipticMetres);
+
 private:
-    CameraMode mode;
-    Vector3D position;
-    Vector3D direction;
-    Vector3D up;
-    Vector3D right;
-    
-    // For follow mode
-    Vector3D targetPosition;
-    Vector3D targetVelocity;
-    double followDistance;
-    double followHeight;
-    
-    // For free mode
-    double yaw;      // Rotation around Y axis
-    double pitch;    // Rotation around X axis
-    
-    // Projection settings
-    double fov;
-    double aspectRatio;
-    double nearPlane;
-    double farPlane;
-    
-    // For top-down mode
-    double topDownHeight;
-    
-    // Update camera vectors based on yaw and pitch
-    void updateVectors();
-    
-    // Calculate ideal position for follow mode
-    Vector3D calculateFollowPosition() const;
-    
-    // Calculate ideal position for top-down mode
-    Vector3D calculateTopDownPosition() const;
+    CameraMode mode_ = CameraMode::Orbit;
+    Vector3D target_{0, 0, 0};
+    double distanceAu_ = 14.0;
+    double yawRad_ = 0.6;
+    double pitchRad_ = 0.55;
+    double fovDeg_ = 50.0;
+    double aspect_ = 1.6;
 };
+
+// Documented visual size scale (see README): Sun 0.30 AU; planets
+// 0.045 AU * sqrt(R / R_earth), capped at 0.15 AU. Positions are
+// true to scale; body sizes are deliberately exaggerated so
+// planets are visible at system scale.
+inline double visualRadiusAu(double meanRadiusKm, bool emissive) {
+    if (emissive) return 0.30;
+    return std::min(0.15, 0.045 * std::sqrt(meanRadiusKm / 6371.0));
+}

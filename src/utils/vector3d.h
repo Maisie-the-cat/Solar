@@ -1,120 +1,69 @@
 #pragma once
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 
 #include <cmath>
-#include <iostream>
+#include <ostream>
 
-class Vector3D {
-public:
-    double x, y, z;
-    
-    // Constructors
-    Vector3D() : x(0), y(0), z(0) {}
-    Vector3D(double x, double y, double z) : x(x), y(y), z(z) {}
-    
-    // Basic operations
-    Vector3D operator+(const Vector3D& other) const {
-        return Vector3D(x + other.x, y + other.y, z + other.z);
+// Minimal double-precision 3-vector. Physics state is double
+// precision throughout: positions are ~1e11 m and velocities
+// ~1e4 m/s, which float cannot represent usefully.
+struct Vector3D {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+
+    constexpr Vector3D() = default;
+    constexpr Vector3D(double x_, double y_, double z_) : x(x_), y(y_), z(z_) {}
+
+    constexpr Vector3D operator+(const Vector3D& o) const {
+        return {x + o.x, y + o.y, z + o.z};
     }
-    
-    Vector3D operator-(const Vector3D& other) const {
-        return Vector3D(x - other.x, y - other.y, z - other.z);
+    constexpr Vector3D operator-(const Vector3D& o) const {
+        return {x - o.x, y - o.y, z - o.z};
     }
-    
-    Vector3D operator*(double scalar) const {
-        return Vector3D(x * scalar, y * scalar, z * scalar);
+    constexpr Vector3D operator-() const { return {-x, -y, -z}; }
+    constexpr Vector3D operator*(double s) const { return {x * s, y * s, z * s}; }
+    constexpr Vector3D operator/(double s) const { return {x / s, y / s, z / s}; }
+
+    constexpr Vector3D& operator+=(const Vector3D& o) {
+        x += o.x; y += o.y; z += o.z;
+        return *this;
     }
-    
-    Vector3D operator/(double scalar) const {
-        return Vector3D(x / scalar, y / scalar, z / scalar);
+    constexpr Vector3D& operator-=(const Vector3D& o) {
+        x -= o.x; y -= o.y; z -= o.z;
+        return *this;
     }
-    
-    // Dot product
-    double dot(const Vector3D& other) const {
-        return x * other.x + y * other.y + z * other.z;
+    constexpr Vector3D& operator*=(double s) {
+        x *= s; y *= s; z *= s;
+        return *this;
     }
-    
-    // Cross product
-    Vector3D cross(const Vector3D& other) const {
-        return Vector3D(
-            y * other.z - z * other.y,
-            z * other.x - x * other.z,
-            x * other.y - y * other.x
-        );
+
+    constexpr double dot(const Vector3D& o) const {
+        return x * o.x + y * o.y + z * o.z;
     }
-    
-    // Magnitude
-    double magnitude() const {
-        return sqrt(x * x + y * y + z * z);
+    constexpr Vector3D cross(const Vector3D& o) const {
+        return {y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x};
     }
-    
-    // Squared magnitude
-    double magnitudeSquared() const {
-        return x * x + y * y + z * z;
-    }
-    
-    // Normalize
+    constexpr double magnitudeSquared() const { return dot(*this); }
+    double magnitude() const { return std::sqrt(magnitudeSquared()); }
+    double distanceTo(const Vector3D& o) const { return (*this - o).magnitude(); }
+
+    // Unit vector; returns the zero vector for a zero input rather
+    // than NaNs, so callers must check magnitude if direction matters.
     Vector3D normalized() const {
-        double mag = magnitude();
-        if (mag > 0) {
-            return *this / mag;
-        }
-        return *this;
+        const double m = magnitude();
+        return m > 0.0 ? *this / m : Vector3D{};
     }
-    
-    // Distance to another vector
-    double distanceTo(const Vector3D& other) const {
-        return (*this - other).magnitude();
+
+    bool isFinite() const {
+        return std::isfinite(x) && std::isfinite(y) && std::isfinite(z);
     }
-    
-    // Compound assignment operators
-    Vector3D& operator+=(const Vector3D& other) {
-        x += other.x; y += other.y; z += other.z;
-        return *this;
-    }
-    
-    Vector3D& operator-=(const Vector3D& other) {
-        x -= other.x; y -= other.y; z -= other.z;
-        return *this;
-    }
-    
-    Vector3D& operator*=(double scalar) {
-        x *= scalar; y *= scalar; z *= scalar;
-        return *this;
-    }
-    
-    Vector3D& operator/=(double scalar) {
-        x /= scalar; y /= scalar; z /= scalar;
-        return *this;
-    }
-    
-    // Equality
-    bool operator==(const Vector3D& other) const {
-        return x == other.x && y == other.y && z == other.z;
-    }
-    
-    bool operator!=(const Vector3D& other) const {
-        return !(*this == other);
-    }
-    
-    // Output
-    friend std::ostream& operator<<(std::ostream& os, const Vector3D& vec) {
-        os << "(" << vec.x << ", " << vec.y << ", " << vec.z << ")";
-        return os;
-    }
-    
-    // Static methods
-    static Vector3D zero() { return Vector3D(0, 0, 0); }
-    static Vector3D one() { return Vector3D(1, 1, 1); }
-    static Vector3D unitX() { return Vector3D(1, 0, 0); }
-    static Vector3D unitY() { return Vector3D(0, 1, 0); }
-    static Vector3D unitZ() { return Vector3D(0, 0, 1); }
+
+    static constexpr Vector3D zero() { return {}; }
 };
 
-// Vector operations
-inline Vector3D operator*(double scalar, const Vector3D& vec) {
-    return vec * scalar;
-}
+constexpr Vector3D operator*(double s, const Vector3D& v) { return v * s; }
 
-inline double distance(const Vector3D& a, const Vector3D& b) {
-    return a.distanceTo(b);
+inline std::ostream& operator<<(std::ostream& os, const Vector3D& v) {
+    return os << '(' << v.x << ", " << v.y << ", " << v.z << ')';
 }

@@ -1,100 +1,58 @@
 #pragma once
+// Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 
-#include "../utils/vector3d.h"
 #include <QWidget>
-#include <QVector>
+
+#include <string>
 #include <vector>
 
 QT_BEGIN_NAMESPACE
-class QPushButton;
-class QSlider;
 class QComboBox;
 class QLabel;
-class QDoubleSpinBox;
-class QVBoxLayout;
-class QGroupBox;
+class QPushButton;
+class QSlider;
 QT_END_NAMESPACE
 
+// Side panel: playback, speed, camera mode, body selection and
+// live statistics. Speed is a logarithmic slider in simulated
+// days per real second, from 0.01 to 365.
 class ControlPanel : public QWidget {
     Q_OBJECT
-    
 public:
-    ControlPanel(QWidget* parent = nullptr);
-    ~ControlPanel();
-    
-    // Set planet list
-    void setPlanetList(const std::vector<std::string>& planets);
-    
-    // Set selected planet
-    void setSelectedPlanet(int index);
-    
-    // Get selected planet index
-    int getSelectedPlanetIndex() const;
-    
-    // Get planet count
-    size_t getPlanetCount() const;
-    
-    // Set planet position
-    void setPlanetPosition(int index, const Vector3D& position);
-    
-    // Set simulation time
-    void setSimulationTime(double time);
-    
-    // Set total energy
-    void setTotalEnergy(double energy);
-    
-    // Set total momentum
-    void setTotalMomentum(double momentum);
-    
-    // Set time scale
-    void setTimeScale(double scale);
-    
-    // Set camera mode
-    void setCameraMode(int mode);
-    
-    // Set play/pause state
-    void setPlayPauseState(bool isPlaying);
-    
+    explicit ControlPanel(QWidget* parent = nullptr);
+
+    void setBodyNames(const std::vector<std::string>& names);
+    int selectedBodyIndex() const;
+    void setSelectedBody(int index);
+    void setCameraModeIndex(int index);
+    int cameraModeIndex() const;
+    double daysPerSecond() const;
+    bool isPlaying() const { return playing_; }
+    void setPlaying(bool playing);
+
+    void setDateText(const std::string& text);
+    void setStatsText(const std::string& text);
+    void setBodyInfoText(const std::string& text);
+    void setDeviceText(const std::string& text);
+
 signals:
-    void playPauseToggled(bool checked);
+    void playPauseChanged(bool playing);
     void resetClicked();
-    void timeScaleChanged(double value);
+    void speedChanged(double daysPerSecond);
     void cameraModeChanged(int index);
-    void planetSelected(int index);
-    void simulationSpeedChanged(int value);
-    
-private slots:
-    void onPlayPauseClicked();
-    void onResetClicked();
-    void onTimeScaleChanged(double value);
-    void onCameraModeChanged(int index);
-    void onPlanetSelected(int index);
-    void onSimulationSpeedChanged(int value);
-    
+    void bodySelected(int index);
+
 private:
-    // UI elements
-    QPushButton* playPauseButton;
-    QPushButton* resetButton;
-    QSlider* simulationSpeedSlider;
-    QDoubleSpinBox* timeScaleSpinBox;
-    QComboBox* cameraModeComboBox;
-    QComboBox* planetComboBox;
-    
-    // Labels for statistics
-    QLabel* timeLabel;
-    QLabel* energyLabel;
-    QLabel* momentumLabel;
-    QLabel* timeScaleLabel;
-    
-    // Layout
-    QVBoxLayout* mainLayout;
-    
-    // Planet data
-    std::vector<std::string> planetNames;
-    
-    // Create UI
-    void createUI();
-    
-    // Update planet info display
-    void updatePlanetInfo();
+    void updateSpeedLabel();
+
+    QPushButton* playPauseButton_ = nullptr;
+    QSlider* speedSlider_ = nullptr;
+    QLabel* speedLabel_ = nullptr;
+    QComboBox* cameraCombo_ = nullptr;
+    QComboBox* bodyCombo_ = nullptr;
+    QLabel* dateLabel_ = nullptr;
+    QLabel* statsLabel_ = nullptr;
+    QLabel* bodyInfoLabel_ = nullptr;
+    QLabel* deviceLabel_ = nullptr;
+    bool playing_ = true;
 };
