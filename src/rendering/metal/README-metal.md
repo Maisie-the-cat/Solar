@@ -26,9 +26,8 @@ An alternative rendering backend for macOS, mirroring
   as Vulkan, drawn as points.
 - Same scene units (AU), visual size scale, deep-space clear
   colour, Lambert + ambient shading, emissive limb darkening.
-- MSAA (default 4×, clamped to device support; Vulkan currently
-  has none, so edges will look slightly smoother — set
-  `Options::sampleCount = 1` for an exact match).
+- MSAA (default 4×, clamped to device support, mirroring the
+  Vulkan backend's MSAA option).
 - PPM screenshot capture via blit to a shared staging texture,
   mirroring `VulkanRenderer::drawFrame(..., capturePpmPath)`.
 
