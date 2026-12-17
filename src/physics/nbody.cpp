@@ -187,6 +187,10 @@ void NBodySimulator::advance(double simSeconds) {
     }
     if (simSeconds == 0.0) return;
     const double steps = std::ceil(std::abs(simSeconds) / maxStep_);
+    if (steps >= 9.0e18) {
+        throw std::invalid_argument(
+            "advance: interval needs more steps than can be counted");
+    }
     const double dt = simSeconds / steps;
     const auto count = static_cast<long long>(steps);
     for (long long i = 0; i < count; ++i) step(dt);

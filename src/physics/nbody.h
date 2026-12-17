@@ -51,7 +51,8 @@ public:
 
     // Advance simulated time by `simSeconds` (may be negative to
     // run backwards; leapfrog is time-reversible). Subdivided into
-    // steps of at most maxStepSeconds(). Throws on NaN/inf.
+    // steps of at most maxStepSeconds(). Throws on NaN/inf and on
+    // intervals whose step count would overflow.
     void advance(double simSeconds);
 
     // One raw leapfrog step of exactly dt seconds (either sign).
