@@ -166,6 +166,7 @@ MainWindow::MainWindow(const Options& options, QWidget* parent)
         updateLabels(true);
     });
 
+    statsClock_.start();
     buildMenus();
     updateTrails();
     updateLabels(true);
@@ -286,7 +287,7 @@ void MainWindow::buildScene(std::vector<RenderBody>& bodies,
 }
 
 void MainWindow::updateLabels(bool force) {
-    const double realSeconds = frameClock_.elapsed() / 1000.0;
+    const double realSeconds = statsClock_.elapsed() / 1000.0;
     if (!force && realSeconds - lastStatsRealSeconds_ < 0.25) return;
     lastStatsRealSeconds_ = realSeconds;
 

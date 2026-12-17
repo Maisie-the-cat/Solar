@@ -241,6 +241,9 @@ void testValidation() {
     try { sim.advance(std::nan("")); } catch (const std::invalid_argument&) { threw = true; }
     check(threw, "advance(NaN) rejected");
     threw = false;
+    try { sim.advance(1e300); } catch (const std::invalid_argument&) { threw = true; }
+    check(threw, "advance(step-count overflow) rejected");
+    threw = false;
     try { sim.step(0.0); } catch (const std::invalid_argument&) { threw = true; }
     check(threw, "step(0) rejected");
     threw = false;
