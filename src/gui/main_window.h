@@ -27,7 +27,7 @@ struct RenderTrail;
 // Time model: the simulation clock is the NBodySimulator's own
 // elapsed time. Each timer tick advances it by
 // (real seconds since last tick) * (simulated days per second),
-// subdivided internally into <= 6-hour leapfrog steps. The date
+// subdivided internally into <= 5-minute leapfrog steps. The date
 // shown is epoch + elapsed, so it is always the true simulated
 // date. Statistics (energy/momentum) refresh at 4 Hz, not per
 // frame, since they are O(N^2) diagnostics.
@@ -93,6 +93,7 @@ private:
     ControlPanel* panel_ = nullptr;
     QTimer* timer_ = nullptr;
     QElapsedTimer frameClock_;
+    QElapsedTimer statsClock_;  // monotonic; drives the 4 Hz stats refresh
     std::vector<std::deque<Vector3D>> trails_;  // scene AU, per body
     std::vector<double> lastTrailSimDay_;       // per body
     bool showMoons_ = true;
