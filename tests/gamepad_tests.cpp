@@ -338,7 +338,9 @@ void writeEvent(int fd, std::uint16_t type, std::uint16_t code,
 // same read/parse/hotplug code a real /dev/input device uses;
 // only the kernel device itself is absent.
 void testSyntheticBackend() {
-    char dirTemplate[] = "/tmp/solar-gamepad-test-XXXXXX";
+    // Under the working directory (the build tree in CI), not a
+    // publicly writable /tmp: mkdtemp creates it mode 0700.
+    char dirTemplate[] = "solar-gamepad-test-XXXXXX";
     const char* dir = ::mkdtemp(dirTemplate);
     check(dir != nullptr, "synthetic test temp dir");
     if (dir == nullptr) return;
