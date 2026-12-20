@@ -31,6 +31,9 @@ jobs:
       - name: Physics tests
         run: ./build/bin/physics_tests
 
+      - name: Gamepad tests (mapping, deadzone, synthetic evdev)
+        run: ./build/bin/gamepad_tests
+
       - name: Console simulation smoke test (1 year from J2000)
         run: ./build/bin/SolarSystemSimulator --console --epoch 2000-01-01 --days 365.25
 
@@ -52,6 +55,9 @@ jobs:
 
       - name: Physics tests under ASan/UBSan
         run: ./build/bin/physics_tests
+
+      - name: Gamepad tests under ASan/UBSan
+        run: ./build/bin/gamepad_tests
 
   gui-vulkan:
     name: Qt GUI + Vulkan renderer build and render smoke
@@ -79,6 +85,9 @@ jobs:
       - name: Physics tests
         run: ./build/bin/physics_tests
 
+      - name: Gamepad tests
+        run: ./build/bin/gamepad_tests
+
       - name: Render smoke test (lavapipe, MSAA, PNG capture)
         run: |
           xvfb-run -a -s "-screen 0 1400x900x24" \
@@ -104,3 +113,54 @@ jobs:
             --record-video /tmp/saturn.mp4 --record-frames 30 \
             --record-fps 30
           test -s /tmp/saturn.mp4
+
+      - name: Synthetic gamepad render smoke (FIFO evdev stream)
+        run: |
+          python3 - <<'PYEOF'
+          import os, struct, subprocess, time
+          fifo = "/tmp/solar-pad.fifo"
+          try: os.unlink(fifo)
+          except FileNotFoundError: pass
+          os.mkfifo(fifo)
+          proc = subprocess.Popen(
+              ["xvfb-run", "-a", "-s", "-screen 0 1400x900x24",
+               "./build/bin/SolarSystemSimulator",
+               "--epoch", "2026-12-15", "--speed", "0.5",
+               "--distance", "6", "--msaa", "4",
+               "--gamepad-device", fifo,
+               "--capture", "/tmp/gamepad.png",
+               "--capture-frames", "600"],
+              stderr=subprocess.PIPE, text=True)
+          # input_event: timeval(16) + type/code/value
+          def ev(t, c, v):
+              return struct.pack("<qqHHi", 0, 0, t, c, v)
+          fd = None
+          for _ in range(100):
+              try:
+                  fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+                  break
+              except OSError:
+                  time.sleep(0.1)
+          assert fd is not None, "no reader on gamepad FIFO"
+          time.sleep(1.0)
+          # RB x2 (default selection Earth -> Mars -> Jupiter;
+          # A follows it), left stick orbit,
+          # RT zoom, Start pause.
+          for code in (0x137, 0x137, 0x130):
+              os.write(fd, ev(1, code, 1)); os.write(fd, ev(0, 0, 0))
+              time.sleep(0.3)
+              os.write(fd, ev(1, code, 0)); os.write(fd, ev(0, 0, 0))
+              time.sleep(0.3)
+          os.write(fd, ev(3, 0, 32767)); os.write(fd, ev(3, 5, 255))
+          os.write(fd, ev(0, 0, 0))
+          time.sleep(1.5)
+          os.write(fd, ev(3, 0, 0)); os.write(fd, ev(3, 5, 0))
+          os.write(fd, ev(1, 0x13b, 1)); os.write(fd, ev(0, 0, 0))
+          _, stderr = proc.communicate(timeout=120)
+          print(stderr)
+          assert proc.returncode == 0, proc.returncode
+          assert "action NextBody" in stderr
+          assert "action Follow" in stderr
+          assert "action PauseResume" in stderr
+          PYEOF
+          test -s /tmp/gamepad.png

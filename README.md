@@ -63,10 +63,21 @@ Licence: **GPL-3.0-or-later** (see [LICENSE](LICENSE)).
   sunward side), top-down; drag to rotate, mouse wheel or
   View-menu zoom in/out/reset (Ctrl++/Ctrl+-/Ctrl+0).
 - Menus: File (screenshot PNG/PPM, video recording to MP4 via
-  ffmpeg with PNG-frame fallback, quit), View (zoom, show moons,
-  show trails), Render (MSAA anti-aliasing Off/2x/4x/8x,
-  ray-traced shadows toggle, disabled with an explanation when
-  the GPU lacks VK_KHR_ray_query), Help (About).
+  ffmpeg with PNG-frame fallback, quit), View (zoom, simulation
+  speed up/down, show moons, show trails), Render (MSAA
+  anti-aliasing Off/2x/4x/8x, ray-traced shadows toggle, disabled
+  with an explanation when the GPU lacks VK_KHR_ray_query), Help
+  (About, Gamepad / Steam Deck Controls).
+- Native gamepad controls for the Steam Deck's built-in controls
+  and generic Linux gamepads, read directly from the kernel evdev
+  interface (`/dev/input/event*`) — no Steam Input profile, SDL or
+  extra dependency, so it works in SteamOS Desktop Mode and on any
+  Linux desktop. Sticks orbit/pan, analog triggers zoom, face
+  buttons follow/back/toggle, bumpers cycle bodies, D-pad drives
+  the menus, with hotplug and a status-bar indicator. **Real Steam
+  Deck hardware is unverified** (developed against synthetic evdev
+  streams; see [Steam Deck / gamepad
+  controls](#steam-deck--gamepad-controls)).
 - Vulkan renderer: swapchain with resize handling, depth buffer,
   lit spheres with a correct day/night terminator, emissive Sun
   with limb darkening, alpha-blended banded rings for Saturn and
@@ -299,6 +310,11 @@ SolarSystemSimulator [options]
   --record-video FILE  GUI: record MP4 via ffmpeg, then quit
   --record-frames N    video frames to record (default 90)
   --record-fps N       video frame rate (default 30)
+  --gamepad-device P   GUI: pin a gamepad evdev node (default:
+                       scan /dev/input; a FIFO carrying a
+                       synthetic evdev stream also works)
+  --no-gamepad         GUI: disable gamepad input
+  --gamepad-deadzone F GUI: stick deadzone 0..0.9 (default 0.15)
   --help               usage text
 ```
 
@@ -358,6 +374,92 @@ PNG (or PPM by extension). Video recording captures PNG frames
 and encodes MP4 (H.264) with ffmpeg when available; without
 ffmpeg the frame sequence is kept and the status bar says so —
 a video file is never faked.
+
+### Steam Deck / gamepad controls
+
+> **Unverified on real Steam Deck hardware.** This was developed
+> and tested without a Deck: the mapping, deadzones, edge
+> detection, auto-repeat and hotplug selection are unit-tested
+> (`tests/gamepad_tests.cpp`), and the full GUI was driven by a
+> synthetic evdev event stream over a FIFO through the same code
+> path a real `/dev/input/event*` device uses, with captured
+> frames inspected. That proves the software pipeline, not the
+> Deck's actual device name, axis ranges or Desktop Mode
+> behaviour. Reports from real hardware are very welcome.
+
+Input is read natively from the Linux evdev interface
+(`/dev/input/event*`, `linux/input.h`) — no Steam Input profile,
+SDL or other dependency. (Qt 6 removed the Qt 5 Gamepad module,
+and SDL would be a new runtime dependency for one device; evdev
+needs neither.) Any gamepad the kernel exposes with the standard
+Xbox-style code assignments works: the Steam Deck's built-in
+controls as the kernel presents them, Xbox and PlayStation pads,
+8BitDo, and similar. The GUI scans `/dev/input` about once a
+second, picks a device that has at least an A/south button and a
+left stick (preferring names that look like a Deck/Xbox/gamepad
+controller, so keyboards, touchpads and mouse emulation are
+ignored), and shows what it found in the status bar
+(`Gamepad: <name>`, `Gamepad: none detected`, or a permission
+hint). Disconnecting and reconnecting is handled; with no
+controller the GUI works exactly as before, and
+`--no-gamepad` disables scanning entirely. Connection and action
+events are also logged to stderr (`[gamepad] ...`) for debugging.
+
+| Control | Action |
+|---|---|
+| Left stick | Orbit camera around its target (1.8 rad/s at full deflection) |
+| Right stick | Pan the view in the camera plane (0.8 × camera distance per second) |
+| RT / LT (analog) | Zoom in / out (rate proportional to pull; both cancel) |
+| A | Follow the selected body (frames it from the sunward side) |
+| B | Back: unfollow, return to orbiting the Sun at 14 AU, pan cleared |
+| X | Toggle moons (same as View → Show Moons) |
+| Y | Toggle orbit trails (same as View → Show Orbit Trails) |
+| LB / RB | Previous / next body (wraps; moons skipped while hidden; hold to repeat; reframes while following) |
+| Start (Menu) | Pause / resume |
+| Select (View) | Cycle camera mode Orbit → Follow → Top-down |
+| L3 (left stick click) | Reset zoom |
+| R3 (right stick click) | Reset pan |
+| D-pad | Menus: ◀ ▶ open/switch top-level menu, ▲ ▼ move the highlight (any D-pad press opens the File menu first; ◀ opens Help). While a menu is open, **A activates** the highlighted entry, **B closes** the menu, other buttons are inert and sticks/triggers do not move the camera. Submenus (Render → Anti-Aliasing) open on A but are then mouse/keyboard territory |
+
+Details: stick deadzones are radial (0.15 by default,
+`--gamepad-deadzone F` to change; direction preserved, magnitude
+rescaled so full deflection still reaches full rate), triggers
+have a 0.05 deadzone, and all continuous motion is scaled by real
+elapsed time, so it is frame-rate independent. Buttons act on the
+press edge only, except D-pad and bumpers, which auto-repeat
+after 0.40 s and then every 0.12 s while held. Digital trigger
+buttons (pads without analog triggers) drive zoom at full rate.
+The Steam/Guide button and the Deck's back buttons (L4/L5/R4/R5)
+are not mapped. Simulation speed is reachable from the pad via
+D-pad → View → Simulation Speed Up/Down.
+
+#### SteamOS Desktop Mode notes
+
+- Build as for any Linux GUI (below) and run the binary directly;
+  no Steam Input configuration is needed or used. Add it as a
+  non-Steam game only if you want it in Gaming Mode — that path is
+  also unverified.
+- Permissions: reading `/dev/input/event*` normally requires the
+  user to be in the `input` group (or a udev rule granting access,
+  e.g. `KERNEL=="event*", GROUP="input", MODE="0660"`). If a pad
+  is present but unreadable, the status bar says so. On SteamOS
+  the filesystem is read-only by default, so prefer group
+  membership / existing udev rules over editing system files, and
+  expect system changes to be wiped by SteamOS updates.
+- Which node is the built-in controls depends on the kernel
+  driver and whether Steam is running (Steam may present a
+  virtual Xbox-style pad; without it, the kernel's own Deck
+  controller device is what appears). Check
+  `cat /proc/bus/input/devices` or the status bar for the name
+  actually picked, and pin it with
+  `--gamepad-device /dev/input/eventN` if the wrong device is
+  chosen. If only keyboard/mouse emulation is exposed, no gamepad
+  will be detected — that is a driver/Steam state issue, not
+  something this program can see past.
+- The same `--gamepad-device` flag accepts a FIFO carrying a
+  synthetic evdev stream (default Xbox axis ranges), which is how
+  CI and the test suite exercise the input path without hardware.
+
 
 ## Renderer
 
@@ -453,13 +555,20 @@ src/
   gui/main_window.*         window, time model, trails, input
   gui/control_panel.*       playback/speed/camera/stats panel
   gui/vulkan_window.*       QWindow + QVulkanInstance host
+  input/gamepad_state.*     pure gamepad mapping: evdev parsing,
+                            deadzones, edges/repeat, intent,
+                            hotplug device selection (tested)
+  input/evdev_gamepad.*     Linux evdev backend: /dev/input scan,
+                            hotplug, non-blocking reads (stub
+                            off Linux)
   utils/                    constants, Vector3D, Matrix4x4
 shaders/                    GLSL sources for the embedded SPIR-V
 tests/physics_tests.cpp     known-answer physics tests
+tests/gamepad_tests.cpp     hardware-free gamepad tests
 ```
 
 The physics core (`solar_core` CMake target: data, physics, camera,
-maths) has no Qt or Vulkan dependency, which is what makes the
+gamepad mapping, maths) has no Qt or Vulkan dependency, which is what makes the
 headless build and the test suite dependency-free. The GUI time
 model advances the simulator by real elapsed time × speed, capped
 at 2 simulated days per tick (576 five-minute steps with moons)
@@ -494,11 +603,23 @@ it exits non-zero on any failure. It checks, among other things:
 - Calendar ↔ Julian-date round trip, and Vulkan clip-space
   projection conventions (centre, up, right, depth range).
 
+`tests/gamepad_tests.cpp` covers the gamepad pipeline without
+hardware: axis normalisation, radial/trigger deadzones, evdev
+parsing (sticks, triggers, hat and button D-pads, digital-trigger
+fallback, autorepeat), action mapping for every button, edge
+detection and auto-repeat timing, disconnect/reconnect state,
+hotplug device selection (keyboard/touchpad rejected, Deck/Xbox
+preferred, permission-denied handled), camera pan, and — on
+Linux — a synthetic evdev FIFO driven through the real backend
+(connect, split-record reassembly, disconnect, reconnect).
+
 CI (`.github/workflows/ci.yml`) runs three jobs on every push and
 pull request: headless build + tests + one-year console smoke test;
 ASan/UBSan build + tests; and Qt+Vulkan build + tests + rendered
 captures under Xvfb with Mesa lavapipe software Vulkan (MSAA PNG
-capture, ray-traced Jupiter capture, ffmpeg MP4 recording). The
+capture, ray-traced Jupiter capture, ffmpeg MP4 recording, and a
+synthetic-gamepad FIFO driving body cycling, follow, orbit, zoom
+and pause during a capture). The
 renderer has additionally been visually verified during
 development by capturing frames (system view, Jupiter with
 Galilean moons and a ray-traced moon shadow, Earth–Luna, Saturn
@@ -527,6 +648,11 @@ reports welcome. The Metal backend is unverified entirely.
   would only matter with thousands of asteroids, at which point a
   structure-of-arrays layout and OpenMP over bodies is the honest
   first step (see [OPTIMIZATIONS.md](OPTIMIZATIONS.md)).
+
+- Gamepad support is unverified on a real Steam Deck (and on real
+  gamepads generally): it is verified against synthetic evdev
+  streams and the documented evdev code assignments only. See
+  [Steam Deck / gamepad controls](#steam-deck--gamepad-controls).
 
 ## Development
 

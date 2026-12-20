@@ -148,6 +148,7 @@ MainWindow::MainWindow(const Options& options, QWidget* parent)
             &MainWindow::onReset);
     connect(panel_, &ControlPanel::cameraModeChanged, this,
             [this](int index) {
+                camera_.resetPan();
                 camera_.setMode(index == 1   ? CameraMode::Follow
                                 : index == 2 ? CameraMode::TopDown
                                              : CameraMode::Orbit);
@@ -168,6 +169,14 @@ MainWindow::MainWindow(const Options& options, QWidget* parent)
 
     statsClock_.start();
     buildMenus();
+    gamepad_.setEnabled(options_.gamepadEnabled);
+    if (!options_.gamepadDevice.empty())
+        gamepad_.setPinnedPath(options_.gamepadDevice);
+    gamepadLabel_ = new QLabel(this);
+    statusBar()->addPermanentWidget(gamepadLabel_);
+    gamepad_.poll();
+    gamepadLabel_->setText(
+        QString::fromStdString(gamepad_.statusText()));
     updateTrails();
     updateLabels(true);
     if (options_.recordFrames > 0 && !options_.recordPath.empty()) {
@@ -323,6 +332,7 @@ void MainWindow::updateLabels(bool force) {
 
 void MainWindow::onTick() {
     const double realDt = frameClock_.restart() / 1000.0;
+    pollGamepad(realDt);
     if (panel_->isPlaying()) {
         const double simDays = realDt * panel_->daysPerSecond();
         // Cap one tick at 2 simulated days: with moons the
@@ -500,13 +510,21 @@ void MainWindow::buildMenus() {
     QAction* zoomReset = viewMenu->addAction(tr("&Reset Zoom"));
     zoomReset->setShortcut(QKeySequence(tr("Ctrl+0")));
     connect(zoomReset, &QAction::triggered, this, &MainWindow::onZoomReset);
+    QAction* speedUp = viewMenu->addAction(tr("Simulation Speed &Up"));
+    connect(speedUp, &QAction::triggered, this,
+            [this] { panel_->adjustSpeedSteps(4); });
+    QAction* speedDown = viewMenu->addAction(tr("Simulation Speed &Down"));
+    connect(speedDown, &QAction::triggered, this,
+            [this] { panel_->adjustSpeedSteps(-4); });
     viewMenu->addSeparator();
     QAction* showMoons = viewMenu->addAction(tr("Show &Moons"));
+    showMoonsAction_ = showMoons;
     showMoons->setCheckable(true);
     showMoons->setChecked(showMoons_);
     connect(showMoons, &QAction::toggled, this,
             [this](bool on) { showMoons_ = on; });
     QAction* showTrails = viewMenu->addAction(tr("Show Orbit &Trails"));
+    showTrailsAction_ = showTrails;
     showTrails->setCheckable(true);
     showTrails->setChecked(showTrails_);
     connect(showTrails, &QAction::toggled, this,
@@ -594,9 +612,41 @@ void MainWindow::buildMenus() {
                "GPL-3.0-or-later. See README.md for accuracy "
                "limits, controls and capture/video details."));
     });
+    QAction* gamepadHelp =
+        helpMenu->addAction(tr("&Gamepad / Steam Deck Controls"));
+    connect(gamepadHelp, &QAction::triggered, this, [this] {
+        QMessageBox::information(
+            this, tr("Gamepad / Steam Deck Controls"),
+            tr("Native evdev gamepad input (no Steam Input needed). "
+               "Real Steam Deck hardware is unverified; see "
+               "README.md.\n\n"
+               "Left stick: orbit camera\n"
+               "Right stick: pan view (R3 resets pan)\n"
+               "RT / LT: zoom in / out (analog)\n"
+               "A: follow selected body    B: back to Sun orbit\n"
+               "X: toggle moons    Y: toggle orbit trails\n"
+               "LB / RB: previous / next body (hold to repeat)\n"
+               "Start: pause / resume\n"
+               "Select/View: cycle Orbit / Follow / Top-down\n"
+               "L3: reset zoom\n"
+               "D-pad: open and navigate menus; A activates, "
+               "B closes (while a menu is open)"));
+    });
+    // Track which top-level menu is open (mouse or D-pad) so
+    // D-pad navigation and A/B act on it.
+    const QList<QAction*> topActions = menuBar()->actions();
+    for (int i = 0; i < topActions.size(); ++i) {
+        QMenu* menu = topActions[i]->menu();
+        if (menu == nullptr) continue;
+        connect(menu, &QMenu::aboutToShow, this,
+                [this, i] { openMenuIndex_ = i; });
+        connect(menu, &QMenu::aboutToHide, this, [this, i] {
+            if (openMenuIndex_ == i) openMenuIndex_ = -1;
+        });
+    }
     statusBar()->showMessage(
         tr("Drag to orbit, mouse wheel or View menu to zoom, "
-           "Space to pause."));
+           "Space to pause. Gamepad: see Help menu."));
 }
 
 double MainWindow::framingDistanceAu(int bodyIndex) const {
@@ -623,6 +673,237 @@ double MainWindow::framingDistanceAu(int bodyIndex) const {
     }
     const double trueRadiusAu = body.radiusKm * 1000.0 / Constants::AU;
     return std::max({outerAu * 1.7, trueRadiusAu * 30.0, 0.0015});
+}
+
+
+// ------------------------------------------------------------------
+// Native gamepad input (Steam Deck / generic evdev pad).
+// Mapping is documented in README and Help -> Gamepad Controls;
+// the pure mapping logic lives in src/input/gamepad_state.* and
+// the device backend in src/input/evdev_gamepad.*.
+
+void MainWindow::pollGamepad(double realDt) {
+    if (gamepad_.poll() && gamepadLabel_ != nullptr) {
+        gamepadLabel_->setText(
+            QString::fromStdString(gamepad_.statusText()));
+    }
+    const gamepad::State& state = gamepad_.state();
+    const double nowSeconds = statsClock_.elapsed() / 1000.0;
+    if (!state.connected) {
+        gamepadActions_.poll(state, nowSeconds);  // clears history
+        return;
+    }
+    // Continuous sticks/triggers, scaled by real dt (clamped so a
+    // stalled frame cannot fling the camera). Suppressed while a
+    // menu is open so the view does not drift during navigation.
+    const double dt = std::clamp(realDt, 0.0, 0.1);
+    if (dt > 0.0 && !menuIsOpen()) {
+        const gamepad::Intent intent =
+            gamepad::computeIntent(state, options_.gamepadDeadzone);
+        camera_.rotate(intent.orbitYawRadPerSecond * dt,
+                       intent.orbitPitchRadPerSecond * dt);
+        camera_.pan(intent.panRightFractionPerSecond *
+                        camera_.distanceAu() * dt,
+                    intent.panUpFractionPerSecond *
+                        camera_.distanceAu() * dt);
+        if (intent.zoomLogPerSecond != 0.0) {
+            camera_.zoom(std::exp(intent.zoomLogPerSecond * dt));
+        }
+    }
+    for (const gamepad::Action action :
+         gamepadActions_.poll(state, nowSeconds)) {
+        std::fprintf(stderr, "[gamepad] action %s\n",
+                     gamepad::actionName(action));
+        handleGamepadAction(action);
+    }
+}
+
+void MainWindow::followSelectedBody() {
+    const int body = panel_->selectedBodyIndex();
+    if (body < 0 ||
+        body >= static_cast<int>(simulator_.bodies().size())) {
+        return;
+    }
+    if (camera_.mode() != CameraMode::Follow) {
+        // The cameraModeChanged handler frames and aims.
+        panel_->setCameraModeIndex(1);
+    } else {
+        camera_.resetPan();
+        camera_.setDistanceAu(framingDistanceAu(body));
+        aimCameraSunward(camera_, simulator_.bodies()[body],
+                         simulator_.bodies().front());
+    }
+    statusBar()->showMessage(
+        tr("Following %1")
+            .arg(QString::fromStdString(
+                simulator_.bodies()[body].name)),
+        3000);
+}
+
+void MainWindow::cycleBody(int direction) {
+    const auto& bodies = simulator_.bodies();
+    const int count = static_cast<int>(bodies.size());
+    if (count == 0) return;
+    int index = panel_->selectedBodyIndex();
+    for (int step = 0; step < count; ++step) {
+        index = (index + direction + count) % count;
+        if (showMoons_ || !bodies[index].isMoon) break;
+    }
+    panel_->setSelectedBody(index);
+    if (camera_.mode() == CameraMode::Follow) {
+        followSelectedBody();
+    } else {
+        statusBar()->showMessage(
+            tr("Selected %1 (A to follow)")
+                .arg(QString::fromStdString(bodies[index].name)),
+            3000);
+    }
+    updateLabels(true);
+}
+
+void MainWindow::openMenu(int index) {
+    const QList<QAction*> top = menuBar()->actions();
+    if (top.isEmpty()) return;
+    index = ((index % top.size()) + top.size()) % top.size();
+    QMenu* menu = top[index]->menu();
+    if (menu == nullptr) return;
+    if (menuIsOpen() && openMenuIndex_ != index) {
+        if (QMenu* current = top[openMenuIndex_]->menu())
+            current->close();
+    }
+    openMenuIndex_ = index;
+    const QRect geometry = menuBar()->actionGeometry(top[index]);
+    menu->popup(menuBar()->mapToGlobal(
+        QPoint(geometry.x(), menuBar()->height())));
+    // Highlight the first usable entry.
+    for (QAction* action : menu->actions()) {
+        if (!action->isSeparator() && action->isEnabled()) {
+            menu->setActiveAction(action);
+            break;
+        }
+    }
+}
+
+void MainWindow::closeMenu() {
+    const QList<QAction*> top = menuBar()->actions();
+    if (menuIsOpen() && openMenuIndex_ < top.size()) {
+        if (QMenu* menu = top[openMenuIndex_]->menu()) menu->close();
+    }
+    openMenuIndex_ = -1;
+}
+
+void MainWindow::moveMenuHighlight(int direction) {
+    const QList<QAction*> top = menuBar()->actions();
+    if (!menuIsOpen() || openMenuIndex_ >= top.size()) return;
+    QMenu* menu = top[openMenuIndex_]->menu();
+    if (menu == nullptr) return;
+    const QList<QAction*> actions = menu->actions();
+    if (actions.isEmpty()) return;
+    int index = static_cast<int>(actions.indexOf(menu->activeAction()));
+    for (int step = 0; step < actions.size(); ++step) {
+        index = ((index + direction) % actions.size() +
+                 actions.size()) %
+                actions.size();
+        QAction* candidate = actions[index];
+        if (!candidate->isSeparator() && candidate->isEnabled()) {
+            menu->setActiveAction(candidate);
+            return;
+        }
+    }
+}
+
+void MainWindow::activateMenuHighlight() {
+    const QList<QAction*> top = menuBar()->actions();
+    if (!menuIsOpen() || openMenuIndex_ >= top.size()) return;
+    QMenu* menu = top[openMenuIndex_]->menu();
+    QAction* action = menu != nullptr ? menu->activeAction() : nullptr;
+    closeMenu();
+    // Submenus (MSAA) open instead of triggering.
+    if (action != nullptr && action->menu() != nullptr) {
+        action->menu()->popup(
+            menuBar()->mapToGlobal(QPoint(0, menuBar()->height())));
+        return;
+    }
+    if (action != nullptr && action->isEnabled()) action->trigger();
+}
+
+void MainWindow::handleGamepadAction(gamepad::Action action) {
+    using gamepad::Action;
+    if (menuIsOpen()) {
+        switch (action) {
+            case Action::MenuUp: moveMenuHighlight(-1); return;
+            case Action::MenuDown: moveMenuHighlight(1); return;
+            case Action::MenuLeft: openMenu(openMenuIndex_ - 1); return;
+            case Action::MenuRight: openMenu(openMenuIndex_ + 1); return;
+            case Action::Follow: activateMenuHighlight(); return;
+            case Action::Back: closeMenu(); return;
+            default: return;  // other buttons inert in menus
+        }
+    }
+    switch (action) {
+        case Action::Follow:
+            followSelectedBody();
+            break;
+        case Action::Back:
+            panel_->setCameraModeIndex(0);  // Orbit (resets pan)
+            camera_.resetPan();
+            camera_.setDistanceAu(14.0);
+            statusBar()->showMessage(tr("Orbiting the Sun"), 3000);
+            break;
+        case Action::ToggleMoons:
+            if (showMoonsAction_ != nullptr) showMoonsAction_->toggle();
+            statusBar()->showMessage(
+                showMoons_ ? tr("Moons shown") : tr("Moons hidden"),
+                3000);
+            break;
+        case Action::ToggleTrails:
+            if (showTrailsAction_ != nullptr)
+                showTrailsAction_->toggle();
+            statusBar()->showMessage(
+                showTrails_ ? tr("Orbit trails shown")
+                            : tr("Orbit trails hidden"),
+                3000);
+            break;
+        case Action::PreviousBody:
+            cycleBody(-1);
+            break;
+        case Action::NextBody:
+            cycleBody(1);
+            break;
+        case Action::PauseResume:
+            panel_->setPlaying(!panel_->isPlaying());
+            statusBar()->showMessage(
+                panel_->isPlaying() ? tr("Playing") : tr("Paused"),
+                3000);
+            break;
+        case Action::CycleCameraMode: {
+            const int next = (panel_->cameraModeIndex() + 1) % 3;
+            panel_->setCameraModeIndex(next);
+            statusBar()->showMessage(
+                next == 1   ? tr("Camera: follow body")
+                : next == 2 ? tr("Camera: top-down")
+                            : tr("Camera: orbit"),
+                3000);
+            break;
+        }
+        case Action::ResetZoom:
+            onZoomReset();
+            break;
+        case Action::ResetPan:
+            camera_.resetPan();
+            break;
+        case Action::MenuDown:
+        case Action::MenuRight:
+            openMenu(0);
+            break;
+        case Action::MenuUp:
+            openMenu(0);
+            moveMenuHighlight(-1);
+            break;
+        case Action::MenuLeft:
+            openMenu(static_cast<int>(menuBar()->actions().size()) - 1);
+            break;
+    }
 }
 
 void MainWindow::onZoomIn() { camera_.zoom(1.4); }

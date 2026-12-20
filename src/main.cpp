@@ -41,6 +41,9 @@ struct CliOptions {
     int recordFrames = 0;
     int recordFps = 30;
     std::string recordPath;
+    bool gamepadEnabled = true;
+    std::string gamepadDevice;
+    double gamepadDeadzone = 0.15;
 };
 
 void printHelp(const char* argv0) {
@@ -72,6 +75,13 @@ void printHelp(const char* argv0) {
         << "  --record-video FILE  GUI: record MP4 (ffmpeg), then quit\n"
         << "  --record-frames N    video frames to record (default 90)\n"
         << "  --record-fps N       video frame rate (default 30)\n"
+        << "  --gamepad-device P   GUI: pin a gamepad evdev node\n"
+        << "                       (default: scan /dev/input; a FIFO\n"
+        << "                       with a synthetic evdev stream\n"
+        << "                       also works, for testing)\n"
+        << "  --no-gamepad         GUI: disable gamepad input\n"
+        << "  --gamepad-deadzone F GUI: stick deadzone 0..0.9\n"
+        << "                       (default 0.15, radial)\n"
         << "  --help               this text\n";
 }
 
@@ -177,6 +187,20 @@ bool parseArgs(int argc, char** argv, CliOptions& opts) {
             int n = 0;
             if (!v || !parseInt(v, n) || n < 1 || n > 240) return false;
             opts.recordFps = n;
+        } else if (arg == "--gamepad-device") {
+            const char* v = needValue("--gamepad-device");
+            if (!v) return false;
+            opts.gamepadDevice = v;
+        } else if (arg == "--no-gamepad") {
+            opts.gamepadEnabled = false;
+        } else if (arg == "--gamepad-deadzone") {
+            const char* v = needValue("--gamepad-deadzone");
+            if (!v || !parseDouble(v, opts.gamepadDeadzone) ||
+                opts.gamepadDeadzone < 0.0 ||
+                opts.gamepadDeadzone > 0.9) {
+                std::cerr << "--gamepad-deadzone must be 0..0.9\n";
+                return false;
+            }
         } else if (arg == "--capture-frames") {
             const char* v = needValue("--capture-frames");
             int frames = 0;
@@ -270,6 +294,9 @@ int main(int argc, char** argv) {
             windowOptions.recordFrames = opts.recordFrames;
             windowOptions.recordFps = opts.recordFps;
             windowOptions.recordPath = opts.recordPath;
+            windowOptions.gamepadEnabled = opts.gamepadEnabled;
+            windowOptions.gamepadDevice = opts.gamepadDevice;
+            windowOptions.gamepadDeadzone = opts.gamepadDeadzone;
             MainWindow window(windowOptions);
             window.show();
             return app.exec();

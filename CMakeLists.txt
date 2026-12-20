@@ -42,6 +42,7 @@ endif()
 add_library(solar_core
     src/data/moon_data.cpp
     src/data/planetary_data.cpp
+    src/input/gamepad_state.cpp
     src/physics/nbody.cpp
     src/physics/planet.cpp
     src/rendering/camera.cpp
@@ -76,9 +77,14 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 
 if(WITH_QT_GUI)
     find_package(Qt6 REQUIRED COMPONENTS Widgets)
+    # Native gamepad input: Linux evdev read directly (no Steam
+    # Input, SDL or Qt Gamepad -- Qt 6 removed that module). The
+    # backend compiles to a "no gamepad" stub off Linux, and the
+    # headless/console build needs none of it.
     target_sources(${PROJECT_NAME} PRIVATE
         src/gui/control_panel.cpp
         src/gui/main_window.cpp
+        src/input/evdev_gamepad.cpp
     )
     target_compile_definitions(${PROJECT_NAME} PRIVATE WITH_QT_GUI)
     target_link_libraries(${PROJECT_NAME} PRIVATE Qt6::Widgets)
@@ -119,6 +125,22 @@ if(BUILD_TESTS)
     set_target_properties(physics_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
     add_test(NAME physics_tests COMMAND physics_tests)
+
+    # Gamepad mapping/deadzone/edge/repeat/hotplug-selection tests
+    # plus (on Linux) a synthetic evdev FIFO driven through the
+    # real backend. No controller hardware needed.
+    add_executable(gamepad_tests
+        tests/gamepad_tests.cpp
+        src/input/evdev_gamepad.cpp
+    )
+    target_link_libraries(gamepad_tests PRIVATE solar_core)
+    if(NOT MSVC)
+        target_compile_options(gamepad_tests PRIVATE
+            -Wall -Wextra -Wpedantic)
+    endif()
+    set_target_properties(gamepad_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    add_test(NAME gamepad_tests COMMAND gamepad_tests)
 endif()
 
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)
