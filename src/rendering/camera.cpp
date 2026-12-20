@@ -41,14 +41,34 @@ void Camera::setYawPitch(double yawRad, double pitchRad) {
     pitchRad_ = std::clamp(pitchRad, -kPi / 2 + 0.01, kPi / 2 - 0.01);
 }
 
+void Camera::pan(double rightAu, double upAu) {
+    if (!std::isfinite(rightAu) || !std::isfinite(upAu)) return;
+    if (mode_ == CameraMode::TopDown) {
+        // Screen right is scene +X, screen up is scene -Z.
+        panOffsetAu_ += Vector3D{rightAu, 0, -upAu};
+        return;
+    }
+    // Camera basis from yaw/pitch: forward points from the camera
+    // toward the target; right = forward x world-up normalised,
+    // true up = right x forward. Panning the look-at point along
+    // +right/+up moves the view right/up on screen.
+    const double cp = std::cos(pitchRad_);
+    const Vector3D forward{-cp * std::sin(yawRad_),
+                           -std::sin(pitchRad_),
+                           -cp * std::cos(yawRad_)};
+    const Vector3D right = forward.cross(Vector3D{0, 1, 0}).normalized();
+    const Vector3D up = right.cross(forward).normalized();
+    panOffsetAu_ += right * rightAu + up * upAu;
+}
+
 Vector3D Camera::positionAu() const {
     if (mode_ == CameraMode::TopDown) {
-        return target_ + Vector3D{0, distanceAu_, 0};
+        return targetAu() + Vector3D{0, distanceAu_, 0};
     }
     const double cp = std::cos(pitchRad_);
-    return target_ + Vector3D{distanceAu_ * cp * std::sin(yawRad_),
-                              distanceAu_ * std::sin(pitchRad_),
-                              distanceAu_ * cp * std::cos(yawRad_)};
+    return targetAu() + Vector3D{distanceAu_ * cp * std::sin(yawRad_),
+                                 distanceAu_ * std::sin(pitchRad_),
+                                 distanceAu_ * cp * std::cos(yawRad_)};
 }
 
 Matrix4x4 Camera::viewMatrix() const {
@@ -58,7 +78,7 @@ Matrix4x4 Camera::viewMatrix() const {
     const Vector3D up = (mode_ == CameraMode::TopDown)
                             ? Vector3D{0, 0, -1}
                             : Vector3D{0, 1, 0};
-    return Matrix4x4::lookAt(positionAu(), target_, up);
+    return Matrix4x4::lookAt(positionAu(), targetAu(), up);
 }
 
 Matrix4x4 Camera::projectionMatrix() const {

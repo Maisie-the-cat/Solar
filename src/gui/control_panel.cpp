@@ -8,6 +8,7 @@
 #include <QSlider>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -66,6 +67,10 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     auto* help = new QLabel(
         tr("Drag to orbit, mouse wheel to zoom.\n"
            "Space: play/pause    R: reset\n"
+           "Gamepad / Steam Deck: left stick orbits, right stick "
+           "pans, triggers zoom, A follow, B back, X moons, "
+           "Y trails, LB/RB cycle bodies, Start pause, D-pad "
+           "menus (Help \u2192 Gamepad Controls).\n"
            "Positions are to scale; body sizes are exaggerated "
            "so planets are visible (see README)."),
         this);
@@ -151,4 +156,9 @@ void ControlPanel::setBodyInfoText(const std::string& text) {
 }
 void ControlPanel::setDeviceText(const std::string& text) {
     deviceLabel_->setText(QString::fromStdString(text));
+}
+
+void ControlPanel::adjustSpeedSteps(int steps) {
+    speedSlider_->setValue(
+        std::clamp(speedSlider_->value() + steps, 0, 100));
 }

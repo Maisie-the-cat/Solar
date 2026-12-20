@@ -27,6 +27,8 @@ public:
     void setCameraModeIndex(int index);
     int cameraModeIndex() const;
     double daysPerSecond() const;
+    // Step the logarithmic speed slider (gamepad menu / keys).
+    void adjustSpeedSteps(int steps);
     bool isPlaying() const { return playing_; }
     void setPlaying(bool playing);
 

@@ -34,7 +34,15 @@ public:
     CameraMode mode() const { return mode_; }
 
     void setTargetAu(const Vector3D& targetSceneAu) { target_ = targetSceneAu; }
-    Vector3D targetAu() const { return target_; }
+    // Effective look-at point: the tracked target plus any pan
+    // offset (gamepad right stick). In Follow mode the target
+    // keeps tracking the body underneath the pan.
+    Vector3D targetAu() const { return target_ + panOffsetAu_; }
+    Vector3D panOffsetAu() const { return panOffsetAu_; }
+    // Pan in the camera plane: positive right/up move the view
+    // right/up on screen, in scene AU.
+    void pan(double rightAu, double upAu);
+    void resetPan() { panOffsetAu_ = {0, 0, 0}; }
 
     void rotate(double deltaYawRad, double deltaPitchRad);
     void zoom(double factor);  // factor > 1 zooms in
@@ -58,6 +66,7 @@ public:
 private:
     CameraMode mode_ = CameraMode::Orbit;
     Vector3D target_{0, 0, 0};
+    Vector3D panOffsetAu_{0, 0, 0};
     double distanceAu_ = 14.0;
     double yawRad_ = 0.6;
     double pitchRad_ = 0.55;

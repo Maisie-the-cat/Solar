@@ -1,6 +1,8 @@
 #pragma once
 // Solar System Simulator -- GPL-3.0-or-later. See LICENSE.
 
+#include "../input/evdev_gamepad.h"
+#include "../input/gamepad_state.h"
 #include "../physics/nbody.h"
 #include "../rendering/camera.h"
 
@@ -53,6 +55,10 @@ public:
         int recordFrames = 0;
         int recordFps = 30;
         std::string recordPath;
+        // Native gamepad (Steam Deck / generic evdev pad).
+        bool gamepadEnabled = true;
+        std::string gamepadDevice;  // empty = scan /dev/input
+        double gamepadDeadzone = gamepad::kDefaultStickDeadzone;
     };
 
     explicit MainWindow(const Options& options, QWidget* parent = nullptr);
@@ -83,6 +89,17 @@ private:
                           const std::string& path);
     void startRecording(const std::string& outputPath);
     bool finishRecording();
+    // Gamepad: poll backend, apply stick/trigger intent for dt,
+    // dispatch discrete actions (menu-aware).
+    void pollGamepad(double realDt);
+    void handleGamepadAction(gamepad::Action action);
+    void followSelectedBody();
+    void cycleBody(int direction);
+    bool menuIsOpen() const { return openMenuIndex_ >= 0; }
+    void openMenu(int index);
+    void closeMenu();
+    void moveMenuHighlight(int direction);
+    void activateMenuHighlight();
 
     Options options_;
     NBodySimulator simulator_;
@@ -109,4 +126,10 @@ private:
     long long frameCount_ = 0;
     bool dragging_ = false;
     QPoint lastMousePos_;
+    EvdevGamepad gamepad_;
+    gamepad::ActionTracker gamepadActions_;
+    QLabel* gamepadLabel_ = nullptr;
+    class QAction* showMoonsAction_ = nullptr;
+    class QAction* showTrailsAction_ = nullptr;
+    int openMenuIndex_ = -1;  // index into menuBar actions, -1 none
 };
